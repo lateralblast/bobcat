@@ -59,6 +59,7 @@ A first try: `bobcat-cli --ip <idrac> --check`, or start the app and pick a prot
 | AMT SOL | Intel AMT Serial over LAN | text console | yes | yes (`--amt --console sol`) | tested (AMT 12) |
 | ARD | a Mac's Screen Sharing / Remote Management (Apple's login, security type 30) | graphical console | yes | no | tested against two Macs |
 | RDP | Windows Remote Desktop (NLA/NTLM with a local account) | graphical console, text clipboard, desktop follows the window | yes | no | tested against Windows |
+| USB KVM | an "Analog VGA+KM to USB Adapter" (USB 152a:8463) plugged into this computer, with the server's VGA and keyboard/mouse | graphical console, keyboard and mouse, paste, copy of the text | yes | no | tested against a Dell R730 (text console, macOS) |
 
 "Tested" means checked by the author against real hardware; the details and what is still untried are in `CHANGELOG.md`, `TODO.md` and `RESEARCH.md`. The Windows build has no console modes in the CLI.
 
@@ -171,7 +172,7 @@ BOBCAT_VNC_PASS='<vnc password>' cargo run
 Requires the Tauri 2 Linux dependencies (WebKitGTK 4.1). No Node/npm needed. Enter the iDRAC IP and password
 (prefilled from `BOBCAT_VNC_PASS`) and click Connect.
 
-Choose the **Protocol**: VNC (default, the graphical console), **HTML5** (the BMC's own web console: Dell iDRAC, or HP iLO, which bobcat recognises by itself; iLO needs an Advanced licence and is not tried in the app yet), **Java** (Dell's, or HP iLO 4's, Java console, in a window of its own), **AMT SOL** (the serial console of an Intel AMT device, no ipmitool needed), **AMT** (the KVM of an Intel AMT device, drawn in the canvas like VNC: host, user `admin` and the AMT password; no port or TLS setting), **ARD** (a Mac's Screen Sharing / Remote Management, drawn in the canvas like VNC: host, port 5900, the Mac user name and password; Apple's own login is done by bobcat and the picture then goes through a local bridge), **RDP** (Windows Remote Desktop, drawn in the canvas: host, port 3389, Windows user name and password, NLA login with a local account; keyboard, mouse, picture and a text clipboard; with Fit window the desktop follows the window size; no sound), **SSH**
+Choose the **Protocol**: VNC (default, the graphical console), **HTML5** (the BMC's own web console: Dell iDRAC, or HP iLO, which bobcat recognises by itself; iLO needs an Advanced licence and is not tried in the app yet), **Java** (Dell's, or HP iLO 4's, Java console, in a window of its own), **AMT SOL** (the serial console of an Intel AMT device, no ipmitool needed), **AMT** (the KVM of an Intel AMT device, drawn in the canvas like VNC: host, user `admin` and the AMT password; no port or TLS setting), **ARD** (a Mac's Screen Sharing / Remote Management, drawn in the canvas like VNC: host, port 5900, the Mac user name and password; Apple's own login is done by bobcat and the picture then goes through a local bridge), **RDP** (Windows Remote Desktop, drawn in the canvas: host, port 3389, Windows user name and password, NLA login with a local account; keyboard, mouse, picture and a text clipboard; with Fit window the desktop follows the window size; no sound), **USB KVM** (a server's screen through an Analog VGA+KM to USB adaptor plugged into this computer; see below), **SSH**
 (the iDRAC's `console com2`) or **SOL** (IPMI Serial over LAN via `ipmitool`). HTML5, Java, SSH and SOL need the iDRAC username
 and password; SSH and SOL show a terminal.
 `BOBCAT_PROTOCOL=vnc|html5|java|amt|ssh|sol|amtsol`, `BOBCAT_USER` and `BOBCAT_PASS` set the starting values. The **Remember** checkbox keeps the password in the OS keychain (the iDRAC login for SSH, SOL, HTML5 and Java, shared with `bobcat-cli`; the VNC password for VNC); unticking it and connecting deletes the entry.
@@ -210,6 +211,34 @@ and password; SSH and SOL show a terminal.
 - **Text size:** the drop-down zooms the console; **Fit window** scales it to the window.
 - Closing the window (or Ctrl+C) hangs up SSH and SOL sessions cleanly so the iDRAC releases them.
 
+### USB KVM adaptor
+
+An "Analog VGA+KM to USB Adapter" (USB ID 152a:8463) takes a server's VGA video and its keyboard and mouse, and gives
+them to this computer over one USB cable. Choose **USB KVM**: there is no host or login. Bobcat opens the adaptor and
+shows the server's screen in the canvas, the way VNC does, so zoom, Fit window, Paste, Copy and the on-screen keyboard
+work. Keyboard and mouse go back to the server through the adaptor.
+
+Setup:
+
+- Connect the adaptor's VGA to the server's video output and its keyboard and mouse to the server. Plug its USB cable
+  into this computer.
+- Quit the vendor's "USB Crash Cart Adapter" app first. While it holds the adaptor, bobcat cannot open it (the error is
+  "access denied"). Only one program can use the adaptor at a time, so bobcat holds it while connected; Disconnect or
+  closing the app releases it.
+- On macOS, bobcat loads the adaptor's firmware from the vendor app's copy when the adaptor reports that it has none.
+  `BOBCAT_KVM_FPGA=<file.fgz>` names another copy. Bobcat does not run the vendor's software: the video decoder was
+  written from what the adaptor sends.
+
+Copy reads the text straight from the picture, with no OCR, when the text is in the server's standard 8x16 console
+font (the glyph table is `gui/ui/usb_font.js`). A selection with anything else falls back to OCR.
+
+Tested so far: a Dell R730 in its text console on macOS (Apple Silicon). The picture, typed text (lower case,
+shifted characters and Backspace), the pointer, Paste and Copy work. Not checked yet: the mouse wheel's direction,
+a graphical server screen, a change of the server's resolution while connected, and Linux and Windows.
+
+If the picture stops short at the bottom, while the vendor's app shows fewer lines than the server, restart this
+computer. That fixed it during testing; the cause is not known.
+
 ## How Bobcat compares
 
 What Bobcat adds on top of the consoles the iDRAC offers. "Not offered" means the viewer has no such feature as found on an iDRAC8 (not taken from Dell's documentation, and newer firmware or other viewers may differ); a stock VNC client is any ordinary VNC viewer connected to the iDRAC's VNC server, where features depend on the client.
@@ -217,7 +246,7 @@ What Bobcat adds on top of the consoles the iDRAC offers. "Not offered" means th
 | | Bobcat | iDRAC HTML5 viewer (browser) | iDRAC Java viewer | Stock VNC client |
 |---|---|---|---|---|
 | **Paste** your clipboard into the console | Yes: VNC, HTML5, SSH, SOL (Ctrl+Shift+V); Java on macOS | Not offered | Not offered | Client-dependent |
-| **Copy text** from the console screen | Yes: drag over the text, read with OCR (VNC; HTML5 on Linux; Java on macOS); terminal selection (SSH, SOL) | Not offered | Not offered | Not offered (a screen is pixels) |
+| **Copy text** from the console screen | Yes: drag over the text, read with OCR (VNC; HTML5 on Linux; Java on macOS), exact for USB KVM's console font; terminal selection (SSH, SOL) | Not offered | Not offered | Not offered (a screen is pixels) |
 | Server clipboard text to your clipboard | Yes (VNC) | Not offered | Not offered | Client-dependent |
 | **Text size** zoom and **Fit window** | Yes (VNC, HTML5) | Browser zoom only | Viewer scaling | Client-dependent |
 | On-screen keyboard (US, UK, DE, FR) | Yes (VNC, AMT KVM, SSH, SOL) | Dell's own | Dell's own | Client-dependent |
