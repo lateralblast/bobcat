@@ -12,9 +12,13 @@ All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0
 - **About** button (desktop and iOS): a page with the icon, version, a short description, the licence and the icon attribution (MEDZ, Flaticon). The new Bobcat icon replaces the old one: `cargo tauri icon bobcat.png` regenerated `gui/src-tauri/icons/` and the iOS app icon set (flattened onto white, App Store icons cannot be transparent); the page uses `gui/ui/bobcat.png` (256 px).
 - iOS: the Java and SOL (ipmitool) protocols are removed from the protocol list; their commands are stand-ins in `src/unsupported.rs`. IPMI SOL, Copy text (OCR), file dialogs and the clipboard are stubs that fail with a message.
 - `./bobcat` in the repository root: runs the CLI (`--cli`), the desktop GUI (`--gui`) or the iOS app in the Simulator (`--ios`), building first when the build is out of date (cargo for CLI/GUI, newest-source check for the Xcode build); other arguments go to the program, `BOBCAT_*` variables reach the iOS app. Options `--release`, `--rebuild`, `--no-build`, `--build-only`, `--features`, `--simulators` (lists the Simulators with iOS version and booted state) and `--device NAME` (name, unique part of a name, or UDID; newest iOS wins; the Simulator is opened in Xcode 27's DeviceHub.app, or Simulator.app on older Xcode). Listing and matching follow `~/code/cheetoh/app/build.py`.
+- GUI: the app version is shown at the right of the status bar, on the same line as the status text (`app_version` command, from `Cargo.toml`).
 ### Changed
 - GUI: the VNC TLS option is ticked by default (`BOBCAT_TLS=0` starts it unticked).
 - `arboard`, `portable-pty`, `ctrlc` and `rfd` are desktop-only dependencies; iOS builds `libz-sys` statically (libssh2) and `apple-native-keyring-store` with the `protected` feature (keyring on iOS).
+### Fixed
+- Compiler warnings in the GUI crate: the deprecated `Asn1StringRef::as_utf8` (now `to_string`, which does not truncate at an interior NUL), a no-op `drop` of a `Result` in `html5.rs`, and `runtime_dir`, `curl` and `is_ours` (macOS-only code) are now gated with `#[cfg(target_os = "macos")]`.
+
 
 ## [2.0.9] - 2026-10-21
 ### Added
