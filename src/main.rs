@@ -1,5 +1,5 @@
 // bobcat-cli - iDRAC management command line tool
-// Version: 2.1.1
+// Version: 2.1.2
 // License: CC BY-NC-SA 4.0 (see LICENSE.md)
 
 use std::io::{Read, Write};
@@ -14,6 +14,12 @@ mod amt_redir;
 mod keychain;
 mod screen_text;
 mod vnc_text;
+#[cfg(unix)]
+mod usb_font;
+#[cfg(unix)]
+mod usb_kvm;
+#[cfg(unix)]
+mod usb_kvm_codec;
 
 use clap::{Parser, ValueEnum};
 use ssh2::Session;
@@ -206,6 +212,8 @@ enum Console {
     Ssh,
     /// The VNC console converted to text (escape: ~.)
     Vnc,
+    /// The "Analog VGA+KM to USB Adapter": the server's screen as text, typed keys sent (escape: Ctrl+\; no --ip or login)
+    Usb,
 }
 
 #[derive(Parser)]
@@ -219,12 +227,12 @@ struct Args {
     #[arg(long, requires = "check")]
     install: bool,
 
-    /// IP address of the iDRAC
-    #[arg(long, required_unless_present = "check", default_value = "")]
+    /// IP address of the iDRAC (not needed with --console usb)
+    #[arg(long, required_unless_present_any = ["check", "console"], default_value = "")]
     ip: String,
 
-    /// iDRAC username
-    #[arg(long, required_unless_present = "check", default_value = "")]
+    /// iDRAC username (not needed with --console usb)
+    #[arg(long, required_unless_present_any = ["check", "console"], default_value = "")]
     user: String,
 
     /// iDRAC password, or with --amt the AMT admin password (prefer the BOBCAT_PASS environment
@@ -1407,6 +1415,9 @@ fn go(args: Args) -> Result<(), String> {
         || !args.disable.is_empty()
         || !args.disconnect.is_empty()
         || matches!(args.console, Some(Console::Sol) | Some(Console::Ssh));
+    if args.console != Some(Console::Usb) && (args.ip.is_empty() || args.user.is_empty()) {
+        return Err("--ip and --user are required (--console usb needs neither)".into());
+    }
     if args.forget {
         let login = keychain::forget(&args.user, &args.ip)?;
         let vnc = keychain::forget("", &args.ip)?;
@@ -1520,6 +1531,12 @@ fn act(args: &Args, pass: &str, vncpass: &str) -> Result<(), String> {
                 (args.ip.clone(), args.port, !args.notls)
             };
             vnc_text::run(&host, port, tls, vncpass, args.trust_new_hostkey, args.relearn)?
+        }
+        Some(Console::Usb) => {
+            #[cfg(unix)]
+            usb_kvm::console()?;
+            #[cfg(not(unix))]
+            return Err(CONSOLE_NOT_ON_WINDOWS.into());
         }
         None => {}
     }

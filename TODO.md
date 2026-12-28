@@ -115,7 +115,7 @@ Status: [ ] open, [~] in progress, [x] done
 - [x] (2026-12-28) Pointer in the GUI works (user-confirmed: mouse works with the USB KVM protocol).
 - [ ] Wheel direction in the GUI not confirmed (dz -1 up, as the vendor sends it).
 - [ ] USB KVM: resolution changes are followed (status polled once a second, new size after two equal readings, DesktopSize to the canvas). Written, not yet tried on a real mode change; check the status polling does not disturb the picture.
-- [ ] USB KVM: a command-line option (`bobcat-cli`), and check the GUI session with `BOBCAT_DEBUG=1` on a real run.
+- [x] (2026-12-28) USB KVM: a command-line option: `bobcat-cli --console usb` (screen as text, typed keys; `src/usb_kvm.rs`). Still open: check the GUI session with `BOBCAT_DEBUG=1` on a real run; the mouse is not in the command line.
 - [ ] Version bump, CHANGELOG and README entry once the user-visible protocol works.
 - [x] (2026-12-28) Rust USB session (`usb_kvm.rs`, rusb): status, `g`/`i`, FPGA load from the vendor app's image when the device reports none, picture capture. Works on the R730 with the vendor app closed; the CLI test is `cargo test --lib usb_kvm::device_tests -- --ignored capture_to_file` (`BOBCAT_KVM_OUT`, `BOBCAT_KVM_SECS`, `BOBCAT_KVM_DUMP`).
 - [ ] Missed tiles after resync (black squares in the R730 picture): check whether a refresh (`i` again) fills them.

@@ -465,11 +465,11 @@ function readUsbText(x, y, w, h) {
   const x1 = x + w, y1 = y + h;
   const lines = [];
   let unknown = 0, known = 0;
-  for (let r = 0; 1 + r * 16 + 16 <= fb.height; r++) {
+  for (let r = 0; 1 + r * 16 < fb.height; r++) { // the last row may be cut by one pixel: getImageData reads that as dark
     const cy = 9 + r * 16; // cell centre
     if (cy < y || cy >= y1) { continue; }
     let line = '';
-    for (let c = 0; 4 + c * 8 + 8 <= fb.width; c++) {
+    for (let c = 0; 4 + c * 8 < fb.width; c++) {
       const cx = 8 + c * 8;
       if (cx < x || cx >= x1) continue;
       const rows = cellRows(fbctx.getImageData(4 + c * 8, 1 + r * 16, 8, 16).data);

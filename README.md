@@ -2,7 +2,7 @@
 
 # Bobcat
 
-Version: 2.1.1
+Version: 2.1.2
 
 **B**MC **O**ut-of-band **B**rowser, **C**onsole **A**ccess **T**ool: a command line tool and a desktop app for
 reaching the consoles of remote machines: Dell iDRAC, HP iLO 4 and Intel AMT (vPro) management controllers, and also a
@@ -59,7 +59,7 @@ A first try: `bobcat-cli --ip <idrac> --check`, or start the app and pick a prot
 | AMT SOL | Intel AMT Serial over LAN | text console | yes | yes (`--amt --console sol`) | tested (AMT 12) |
 | ARD | a Mac's Screen Sharing / Remote Management (Apple's login, security type 30) | graphical console | yes | no | tested against two Macs |
 | RDP | Windows Remote Desktop (NLA/NTLM with a local account) | graphical console, text clipboard, desktop follows the window | yes | no | tested against Windows |
-| USB KVM | an "Analog VGA+KM to USB Adapter" (USB 152a:8463) plugged into this computer, with the server's VGA and keyboard/mouse | graphical console, keyboard and mouse, paste, copy of the text | yes | no | tested against a Dell R730 (text console, macOS) |
+| USB KVM | an "Analog VGA+KM to USB Adapter" (USB 152a:8463) plugged into this computer, with the server's VGA and keyboard/mouse | graphical console, keyboard and mouse, paste, copy of the text | yes | yes (`--console usb`, text) | tested against a Dell R730 (text console, macOS) |
 
 "Tested" means checked by the author against real hardware; the details and what is still untried are in `CHANGELOG.md`, `TODO.md` and `RESEARCH.md`. The Windows build has no console modes in the CLI.
 
@@ -134,6 +134,7 @@ With TLS enabled on the device (web services 16993, redirection 16995) bobcat us
 | `--console ssh` | The server's serial console through the iDRAC's SSH shell (`console com2`). Leave with `~.` at the start of a line, or `Ctrl+\`. |
 | `--console sol` | The serial console over IPMI Serial over LAN via `ipmitool`. Leave with `~.`. |
 | `--console vnc` | The graphical VNC console **as text**, with keyboard input. |
+| `--console usb` | The screen of an Analog VGA+KM to USB adaptor plugged into this computer, **as text**, with keyboard input (Ctrl+\\ disconnects). No `--ip` or login; quit the vendor's app first. Needs libusb (Homebrew, or `libusb-1.0-0-dev` on Linux). Not on Windows. |
 
 The server has to send its console to serial for `ssh` and `sol` (see `--enable sol`).
 
@@ -233,7 +234,8 @@ Copy reads the text straight from the picture, with no OCR, when the text is in 
 font (the glyph table is `gui/ui/usb_font.js`). A selection with anything else falls back to OCR.
 
 Tested so far: a Dell R730 in its text console on macOS (Apple Silicon). The picture, typed text (lower case,
-shifted characters and Backspace), the pointer, Paste and Copy work. Not checked yet: the mouse wheel's direction,
+shifted characters and Backspace), the pointer, Paste and Copy work. The command line shows the screen as text:
+`bobcat-cli --console usb` (the mouse and the graphical screens are not in the command line). Not checked yet: the mouse wheel's direction,
 a graphical server screen, a change of the server's resolution while connected, and Linux and Windows.
 
 If the picture stops short at the bottom, while the vendor's app shows fewer lines than the server, restart this
