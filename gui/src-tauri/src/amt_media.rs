@@ -45,6 +45,13 @@ pub fn stop() {
 
 /// A native file dialog for the image (the page cannot see a file's path).
 #[tauri::command]
+#[cfg(target_os = "ios")]
+pub fn pick_iso() -> Option<String> {
+    None
+}
+
+#[tauri::command]
+#[cfg(not(target_os = "ios"))]
 pub fn pick_iso() -> Option<String> {
     rfd::FileDialog::new()
         .set_title("Choose a CD/DVD image")

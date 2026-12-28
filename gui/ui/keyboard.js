@@ -101,6 +101,17 @@ async function oskPress(key) {
   if (Array.isArray(key)) sym = keysymOf(shifted ? key[1] : key[0]);
   else if (key in OSK_NAMED) sym = OSK_NAMED[key];
   else sym = keysymOf(shifted ? key.toUpperCase() : key);
+  if ($('proto').value === 'html5') {
+    // the HTML5 console is a web page: the key goes in as key events (iOS; the desktop has no use for this panel there)
+    const named = typeof key === 'string' && key in OSK_NAMED;
+    const ch = named ? null : Array.isArray(key) ? (shifted ? key[1] : key[0]) : (shifted ? key.toUpperCase() : key);
+    try {
+      await invoke('html5_osk_key', { name: named ? key : null, ch, ctrl: osk.latched.has('Ctrl'), alt: osk.latched.has('Alt'), shift: shifted && named });
+    } catch (e) { $('status').textContent = 'error: ' + e; }
+    osk.latched.clear();
+    oskRefresh();
+    return;
+  }
   if (!isCanvas($('proto').value)) {
     const text = keysymToText(sym, osk.latched);
     if (text) await invoke('term_input', { data: btoa(String.fromCharCode(...new TextEncoder().encode(text))) });
@@ -122,6 +133,7 @@ const key_ = (d, k) => key(d, k); // `key` comes from main.js
 // Drag the panel by its header. The first drag switches it from CSS centring
 // to explicit left/top so it stays where it is dropped.
 function oskDrag(el, handle) {
+  if (IOS) return; // on iOS the panel stays at the bottom: the console view is made smaller to leave room for it
   let dx = 0, dy = 0, dragging = false;
   handle.addEventListener('pointerdown', (e) => {
     if (e.target.tagName === 'BUTTON') return;
@@ -215,6 +227,7 @@ function oskBuild() {
 function oskToggle(show) {
   if (!osk.el) oskBuild();
   osk.el.style.display = (show ?? osk.el.style.display === 'none') ? 'block' : 'none';
+  reportLayout(); // the console view makes room for the panel (iOS)
 }
 document.getElementById('kbd').onclick = () => oskToggle(osk.el ? undefined : true);
 

@@ -189,7 +189,10 @@ impl Log {
                 };
                 match payload.first() {
                     Some(2) => self.mouse += 1,
-                    Some(1) => eprintln!("[bobcat] ilo relay: keyboard frame to the iLO: {:02x?}", payload),
+                    Some(1) => {
+                        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 1_000_000).unwrap_or(0);
+                        eprintln!("[bobcat] ilo relay: {ms:6} ms keyboard frame to the iLO: {:02x?}", payload)
+                    }
                     _ if self.sent <= 200 => eprintln!("[bobcat] ilo relay: frame {} web view -> iLO: {} bytes (type {:?})", self.sent, data.len(), payload.first()),
                     _ => {}
                 }

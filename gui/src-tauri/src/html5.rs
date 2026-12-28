@@ -15,9 +15,15 @@ use std::time::Duration;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
+#[cfg(not(target_os = "ios"))]
 use tauri::webview::cookie::Cookie;
+#[cfg(not(target_os = "ios"))]
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, WebviewBuilder};
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(target_os = "ios"))]
+use tauri::{LogicalPosition, LogicalSize, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::AppHandle;
+#[cfg(not(target_os = "ios"))]
+use tauri::Manager;
 
 pub(crate) const LABEL: &str = "html5console";
 
@@ -107,7 +113,10 @@ pub(crate) fn request(ip: &str, method: &str, path: &str, extra: &[(&str, String
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     if let Some(body) = body {
-        req.push_str(&format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n", body.len()));
+        if !extra.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+            req.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
+        }
+        req.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     req.push_str("\r\n");
     if let Some(body) = body {
@@ -387,8 +396,9 @@ fn pin_webview_tls(webview: &tauri::Webview) {
     });
 }
 
-#[cfg(target_os = "macos")]
-mod mac_tls {
+// (iOS: the console view's own delegate in html5_ios.rs uses it too)
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod mac_tls {
     use objc2::encode::{Encode, Encoding};
     use objc2::runtime::{AnyClass, AnyObject, Sel};
     use objc2::msg_send;
@@ -481,7 +491,7 @@ mod mac_tls {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
 fn pin_webview_tls(_webview: &tauri::Webview) {}
 
 /// The iDRAC ends idle web sessions; the viewer page does not keep this one alive without
@@ -509,20 +519,36 @@ static TOP_HEIGHT: AtomicI32 = AtomicI32::new(0);
 /// Only macOS uses it: there the console view sits between the toolbar and the status bar.
 static BAR_HEIGHT: AtomicI32 = AtomicI32::new(0);
 
+/// iOS: how far up from the bottom of the main page the console view may reach (the on-screen keyboard panel is there).
+static RESERVE: AtomicI32 = AtomicI32::new(0);
+
 pub(crate) fn debug_on() -> bool {
     std::env::var("BOBCAT_DEBUG").is_ok()
 }
+
+const DISCONNECT_JS: &str = "try { if (typeof bLaunchVMedia !== 'undefined' && bLaunchVMedia) { disconnectVM(); setTimeout(function () { try { disconnectKVM(); } catch (e) {} }, 1200); } else { disconnectKVM(); } } catch (e) { try { disconnectKVM(); } catch (e2) {} }";
 
 /// Close the console the way Dell's own Disconnect Viewer button does: call the viewer's
 /// disconnectKVM(), which sends the "close connection" messages so the iDRAC ends the Virtual
 /// Console session, give it a moment, and only then close the view (just killing it leaves the
 /// Virtual Console session on the iDRAC for minutes). Then log the web session out. Works for
 /// the embedded view and the separate window. Blocks for about 3.7 seconds.
+#[cfg(target_os = "ios")]
+pub fn close_window(app: &AppHandle) {
+    if crate::html5_ios::is_open() {
+        let _ = crate::html5_ios::eval(app, DISCONNECT_JS.to_string());
+        std::thread::sleep(Duration::from_millis(3700));
+    }
+    crate::html5_ios::close(app);
+    logout_all();
+}
+
+#[cfg(not(target_os = "ios"))]
 pub fn close_window(app: &AppHandle) {
     let Some(wv) = app.get_webview(LABEL) else { return };
     // an active Virtual Media session is ended first (as the page's own Disconnect Viewer button does:
     // disconnectVM(); disconnectKVM()), or the iDRAC keeps it and refuses virtual media next time
-    let _ = wv.eval("try { if (typeof bLaunchVMedia !== 'undefined' && bLaunchVMedia) { disconnectVM(); setTimeout(function () { try { disconnectKVM(); } catch (e) {} }, 1200); } else { disconnectKVM(); } } catch (e) { try { disconnectKVM(); } catch (e2) {} }");
+    let _ = wv.eval(DISCONNECT_JS);
     std::thread::sleep(Duration::from_millis(3700));
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.destroy();
@@ -535,6 +561,7 @@ pub fn close_window(app: &AppHandle) {
 }
 
 /// Close any certificate pop-up windows still open.
+#[cfg(not(target_os = "ios"))]
 fn destroy_popups(app: &AppHandle) {
     for (label, win) in app.webview_windows() {
         if label.starts_with("html5popup") {
@@ -615,6 +642,7 @@ const VM_FILE_SCRIPT: &str = r#"(function () {
 /// browser can trust its certificate, pings it with postMessage and waits for the page to answer.
 /// Allow exactly that: a window to this iDRAC, linked to the console view (so window.opener and
 /// postMessage work), with the same pinned-certificate check. Anything else is denied.
+#[cfg(not(target_os = "ios"))]
 fn new_window_handler(app: AppHandle, ip: String) -> impl Fn(Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static {
     move |url, features| {
         if debug_on() {
@@ -665,6 +693,7 @@ fn new_window_handler(app: AppHandle, ip: String) -> impl Fn(Url, NewWindowFeatu
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn page_log(event: &str, payload: &tauri::webview::PageLoadPayload<'_>) {
     if debug_on() {
         eprintln!("[bobcat] {event} {:?}: {}", payload.event(), payload.url().as_str().split('?').next().unwrap_or(""));
@@ -817,12 +846,21 @@ mod mac_layout {
 
 #[cfg(not(target_os = "linux"))]
 fn restore_main_layout(_app: &AppHandle) {}
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
 fn apply_embedded_layout(_app: &AppHandle) {}
+
+/// iOS: the console view is laid over the main page between the toolbar and the status bar.
+#[cfg(target_os = "ios")]
+fn apply_embedded_layout(app: &AppHandle) {
+    let bar = BAR_HEIGHT.load(Ordering::SeqCst).max(0) as f64;
+    let status = (TOP_HEIGHT.load(Ordering::SeqCst) - BAR_HEIGHT.load(Ordering::SeqCst)).max(RESERVE.load(Ordering::SeqCst)).max(0) as f64;
+    crate::html5_ios::place(app, bar, status);
+}
 
 /// Wait until the main thread has run everything queued for this web view so far. with_webview
 /// runs later on the main thread, so without this the certificate check added by pin_webview_tls
 /// would not be in place for the first navigation. Never call it from the main thread.
+#[cfg(not(target_os = "ios"))]
 fn wait_for_main_thread(webview: &tauri::Webview) {
     let (tx, rx) = std::sync::mpsc::channel();
     if webview.with_webview(move |_| drop(tx.send(()))).is_ok() {
@@ -830,6 +868,7 @@ fn wait_for_main_thread(webview: &tauri::Webview) {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn set_session_cookie(webview: &tauri::Webview, ip: &str, session: &WebSession) -> Result<(), String> {
     let cookie = session.cookie.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or("bad cookie")?;
     webview
@@ -838,6 +877,7 @@ fn set_session_cookie(webview: &tauri::Webview, ip: &str, session: &WebSession) 
 }
 
 /// The console as a child view inside the main window, under the toolbar.
+#[cfg(not(target_os = "ios"))]
 fn open_embedded(app: &AppHandle, ip: &str, console: &Console) -> Result<(), String> {
     let main = app.get_window("main").ok_or("no main window")?;
     let scale = main.scale_factor().map_err(|e| e.to_string())?;
@@ -864,6 +904,7 @@ fn open_embedded(app: &AppHandle, ip: &str, console: &Console) -> Result<(), Str
 }
 
 /// The console in a window of its own (the fallback when embedding is not possible).
+#[cfg(not(target_os = "ios"))]
 fn open_window(app: &AppHandle, ip: &str, console: &Console) -> Result<(), String> {
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External("about:blank".parse().unwrap()))
         .title(format!("{} console - {ip}", console.vendor.name()))
@@ -913,28 +954,40 @@ fn open(app: &AppHandle, ip: &str, user: &str, pass: &str, remember: bool) -> Re
         crate::keychain::remember(user, ip, pass);
     }
     keep_alive(console.session.clone());
-    // the embedded child view is only laid out on Linux and macOS; elsewhere use a window of its own
-    let embedded_result = if cfg!(any(target_os = "linux", target_os = "macos")) {
-        open_embedded(app, ip, &console)
-    } else {
-        Err("embedding is only implemented on Linux and macOS".to_string())
+    // iOS: a native web view laid over the main page (html5_ios.rs); no window of its own to fall back to
+    #[cfg(target_os = "ios")]
+    let embedded = {
+        crate::html5_ios::open(app, ip, &console, &page_script(&console)).map_err(|e| {
+            logout_all();
+            e
+        })?;
+        true
     };
-    let embedded = match embedded_result {
-        Ok(()) => true,
-        Err(e) => {
-            if debug_on() {
-                eprintln!("[bobcat] could not embed the console ({e}); using a separate window");
+    // the embedded child view is only laid out on Linux and macOS; elsewhere use a window of its own
+    #[cfg(not(target_os = "ios"))]
+    let embedded = {
+        let embedded_result = if cfg!(any(target_os = "linux", target_os = "macos")) {
+            open_embedded(app, ip, &console)
+        } else {
+            Err("embedding is only implemented on Linux and macOS".to_string())
+        };
+        match embedded_result {
+            Ok(()) => true,
+            Err(e) => {
+                if debug_on() {
+                    eprintln!("[bobcat] could not embed the console ({e}); using a separate window");
+                }
+                // clean up a half-made child before falling back
+                if let Some(wv) = app.get_webview(LABEL) {
+                    let _ = wv.close();
+                    restore_main_layout(app);
+                }
+                open_window(app, ip, &console).map_err(|e| {
+                    logout_all();
+                    e
+                })?;
+                false
             }
-            // clean up a half-made child before falling back
-            if let Some(wv) = app.get_webview(LABEL) {
-                let _ = wv.close();
-                restore_main_layout(app);
-            }
-            open_window(app, ip, &console).map_err(|e| {
-                logout_all();
-                e
-            })?;
-            false
         }
     };
     if let Ok(spec) = std::env::var("BOBCAT_TEST_SNAPSHOT") {
@@ -1047,6 +1100,12 @@ pub fn disconnect_html5(app: AppHandle) {
     disconnect_in_background(&app);
 }
 
+/// iOS: the space the on-screen keyboard panel asked for at the bottom of the page.
+#[allow(dead_code)]
+pub(crate) fn reserve() -> i32 {
+    RESERVE.load(Ordering::SeqCst)
+}
+
 /// The toolbar height, and the toolbar plus status bar height, as the page last reported them.
 pub(crate) fn layout_heights() -> (f64, f64) {
     (BAR_HEIGHT.load(Ordering::SeqCst).max(0) as f64, TOP_HEIGHT.load(Ordering::SeqCst).max(0) as f64)
@@ -1055,7 +1114,8 @@ pub(crate) fn layout_heights() -> (f64, f64) {
 /// The main page reports how tall its toolbar and status bar are, so the console view can take
 /// the rest of the window.
 #[tauri::command]
-pub fn html5_layout(app: AppHandle, height: i32, bar: Option<i32>) {
+pub fn html5_layout(app: AppHandle, height: i32, bar: Option<i32>, reserve: Option<i32>) {
+    RESERVE.store(reserve.unwrap_or(0).max(0), Ordering::SeqCst);
     TOP_HEIGHT.store(height, Ordering::SeqCst);
     BAR_HEIGHT.store(bar.unwrap_or(height), Ordering::SeqCst);
     apply_embedded_layout(&app);

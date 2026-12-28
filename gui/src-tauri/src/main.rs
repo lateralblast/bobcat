@@ -6,17 +6,30 @@
 mod amt;
 mod ard;
 mod rdp;
+mod usb_kvm_codec;
+#[cfg(not(target_os = "ios"))]
+mod usb_kvm;
+#[cfg(not(target_os = "ios"))]
+mod usb_kvm_rfb;
 mod amt_control;
 mod amt_ider;
 mod amt_media;
 #[allow(dead_code)]
 mod amt_redir;
+mod bmc;
 mod html5;
+#[cfg(target_os = "ios")]
+mod html5_ios;
 mod html5_tools;
 mod ilo;
 mod ilo_control;
 mod ilo_relay;
+#[cfg(not(target_os = "ios"))]
 mod java_console;
+#[cfg(target_os = "ios")]
+mod unsupported;
+#[cfg(target_os = "ios")]
+use unsupported::java_console;
 #[cfg(target_os = "macos")]
 mod java_dock;
 #[cfg(target_os = "linux")]
@@ -145,6 +158,31 @@ fn name_string(n: &openssl::x509::X509NameRef) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// iOS has no `arboard`: a stand-in with the same calls that always fails, until the
+/// clipboard goes through a Tauri plugin.
+#[cfg(target_os = "ios")]
+mod arboard {
+    #[derive(Debug)]
+    pub struct Error;
+    impl std::fmt::Display for Error {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("not available on iOS yet")
+        }
+    }
+    pub struct Clipboard;
+    impl Clipboard {
+        pub fn new() -> Result<Self, Error> {
+            Err(Error)
+        }
+        pub fn get_text(&mut self) -> Result<String, Error> {
+            Err(Error)
+        }
+        pub fn set_text(&mut self, _: String) -> Result<(), Error> {
+            Err(Error)
+        }
+    }
 }
 
 /// One long-lived clipboard handle. On Linux the process owns the clipboard
@@ -707,10 +745,10 @@ fn default_password(protocol: Option<String>) -> String {
     std::env::var(var).unwrap_or_default()
 }
 
-/// Set BOBCAT_TLS=1 to start with the TLS option ticked.
+/// The TLS option starts ticked; BOBCAT_TLS=0 starts it unticked.
 #[tauri::command]
 fn default_tls() -> bool {
-    std::env::var("BOBCAT_TLS").is_ok()
+    std::env::var("BOBCAT_TLS").map(|v| v != "0").unwrap_or(true)
 }
 
 /// Set BOBCAT_AUTOCONNECT=1 to connect on startup (needs BOBCAT_VNC_PASS).
@@ -805,6 +843,7 @@ fn ilo_ssh_start(sess: &ssh2::Session, ch: &mut ssh2::Channel, echo: &mut dyn Fn
     ch.write_all(b"vsp\r").map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_os = "ios"))]
 const ILO_IPMI_HINT: &str = "If the connection failed, IPMI over LAN is probably off on the iLO (it is by default): iLO web page, Administration > Access Settings > IPMI/DCMI over LAN. The BIOS also has to redirect its console to the virtual serial port (RBSU > System Options > Serial Port Options).";
 
 fn text_ssh(app: &AppHandle, ip: &str, user: &str, pass: &str, remember: bool, cols: u16, rows: u16, cmds: &std::sync::mpsc::Receiver<Cmd>) -> Result<(), String> {
@@ -947,6 +986,12 @@ fn text_amtsol(app: &AppHandle, ip: &str, user: &str, pass: &str, remember: bool
 /// Text console through IPMI Serial over LAN, by running `ipmitool sol activate`
 /// in a pseudo-terminal. The password goes in the child's environment, never
 /// on a command line.
+#[cfg(target_os = "ios")]
+fn text_sol(_app: &AppHandle, _ip: &str, _user: &str, _pass: &str, _remember: bool, _cols: u16, _rows: u16, _cmds: &std::sync::mpsc::Receiver<Cmd>) -> Result<(), String> {
+    Err("IPMI SOL needs ipmitool, which iOS cannot run (use AMT SOL or SSH)".into())
+}
+
+#[cfg(not(target_os = "ios"))]
 fn text_sol(app: &AppHandle, ip: &str, user: &str, pass: &str, remember: bool, cols: u16, rows: u16, cmds: &std::sync::mpsc::Receiver<Cmd>) -> Result<(), String> {
     use portable_pty::{native_pty_system, CommandBuilder, PtySize};
     let size = |c, r| PtySize { rows: r, cols: c, pixel_width: 0, pixel_height: 0 };
@@ -1201,6 +1246,27 @@ fn connect_ard(app: AppHandle, state: State<Session>, ip: String, port: u16, use
     });
 }
 
+/// The USB VGA+KM adapter (`usb_kvm.rs`): the adapter's picture is served on a local RFB port
+/// (`usb_kvm_rfb.rs`) and the VNC canvas connects to it, so keys and the mouse go through `run`.
+#[cfg(not(target_os = "ios"))]
+#[tauri::command]
+fn connect_usb_kvm(app: AppHandle, state: State<Session>) {
+    disconnect(state.clone());
+    let (tx, rx) = channel();
+    *state.0.lock().unwrap() = Some(tx);
+    thread::spawn(move || {
+        status(&app, "opening the USB VGA+KM adapter...");
+        let local = match usb_kvm::bridge() {
+            Ok(p) => p,
+            Err(e) => return status(&app, format!("error: {e}")),
+        };
+        match run(&app, "127.0.0.1", local, false, "", false, &rx) {
+            Ok(()) => status(&app, "disconnected"),
+            Err(e) => status(&app, format!("error: {e}")),
+        }
+    });
+}
+
 /// Windows Remote Desktop (`rdp.rs`): IronRDP logs in (NLA) and draws on the VNC canvas.
 #[tauri::command]
 fn connect_rdp(app: AppHandle, state: State<Session>, ip: String, port: u16, user: String, pass: String, remember: bool, width: Option<u16>, height: Option<u16>) {
@@ -1366,7 +1432,8 @@ fn send_pointer(state: State<Session>, buttons: u8, x: u16, y: u16) {
     send(&state, Cmd::Pointer { buttons, x, y });
 }
 
-fn main() {
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn start() {
     // the Java console is embedded by reparenting its X11 window, so the main window must be an X11 one
     // (XWayland under Wayland); set GDK_BACKEND yourself to override
     #[cfg(target_os = "linux")]
@@ -1378,10 +1445,13 @@ fn main() {
         .setup(|app| {
             // Ctrl+C / SIGTERM (e.g. when started with `cargo run`) hang up cleanly too
             let handle = app.handle().clone();
+            #[cfg(not(target_os = "ios"))]
             let _ = ctrlc::set_handler(move || {
                 shutdown(&handle);
                 std::process::exit(0);
             });
+            #[cfg(target_os = "ios")]
+            let _ = handle;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1390,7 +1460,7 @@ fn main() {
                 shutdown(window.app_handle());
             }
         })
-        .invoke_handler(tauri::generate_handler![view_cert, trust_cert, default_password, saved_password, forget_password, default_protocol, default_user, default_ip, clipboard_text, set_clipboard, connect_text, term_input, term_resize, default_tls, autoconnect, set_frame_channel, connect, connect_amt, connect_ard, connect_rdp, rdp_resize, amt_control::amt_status, amt_control::amt_power, amt_control::amt_boot, amt_control::amt_ider_enable, amt_control::amt_boot_iso, amt_media::pick_iso, amt_media::ider_mount, amt_media::ider_unmount, disconnect, html5::connect_html5, html5::disconnect_html5, java_console::connect_java, java_console::disconnect_java, java_console::java_zoom, ilo_control::bmc_is_ilo, ilo_control::ilo_status, ilo_control::ilo_power, ilo_control::ilo_ipmi, ilo_control::ilo_sessions, java_console::java_paste, java_console::java_copy_text, java_console::download_java_runtime, html5::html5_layout, html5_tools::html5_paste, html5_tools::html5_copy_text, html5_tools::html5_zoom, send_key, send_pointer, paste_clipboard, copy_region_text, fit_window])
+        .invoke_handler(tauri::generate_handler![view_cert, trust_cert, default_password, saved_password, forget_password, default_protocol, default_user, default_ip, clipboard_text, set_clipboard, connect_text, term_input, term_resize, default_tls, autoconnect, set_frame_channel, connect, connect_amt, connect_ard, connect_usb_kvm, connect_rdp, rdp_resize, amt_control::amt_status, amt_control::amt_power, amt_control::amt_boot, amt_control::amt_ider_enable, amt_control::amt_boot_iso, amt_media::pick_iso, amt_media::ider_mount, amt_media::ider_unmount, disconnect, html5::connect_html5, html5::disconnect_html5, java_console::connect_java, java_console::disconnect_java, java_console::java_zoom, ilo_control::bmc_is_ilo, bmc::bmc_vendor, bmc::bmc_status, bmc::bmc_power, bmc::bmc_mount, bmc::bmc_eject, ilo_control::ilo_status, ilo_control::ilo_power, ilo_control::ilo_ipmi, ilo_control::ilo_sessions, java_console::java_paste, java_console::java_copy_text, java_console::download_java_runtime, html5::html5_layout, html5_tools::html5_paste, html5_tools::html5_copy_text, html5_tools::html5_zoom, html5_tools::html5_osk_key, send_key, send_pointer, paste_clipboard, copy_region_text, fit_window])
         .run(tauri::generate_context!())
         .expect("error running bobcat");
 }

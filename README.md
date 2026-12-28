@@ -2,7 +2,7 @@
 
 # Bobcat
 
-Version: 2.0.9
+Version: 2.1.0
 
 **B**MC **O**ut-of-band **B**rowser, **C**onsole **A**ccess **T**ool: a command line tool and a desktop app for
 reaching the consoles of remote machines: Dell iDRAC, HP iLO 4 and Intel AMT (vPro) management controllers, and also a
@@ -61,6 +61,18 @@ A first try: `bobcat-cli --ip <idrac> --check`, or start the app and pick a prot
 | RDP | Windows Remote Desktop (NLA/NTLM with a local account) | graphical console, text clipboard, desktop follows the window | yes | no | tested against Windows |
 
 "Tested" means checked by the author against real hardware; the details and what is still untried are in `CHANGELOG.md`, `TODO.md` and `RESEARCH.md`. The Windows build has no console modes in the CLI.
+
+## Running from source
+
+`./bobcat` builds what is out of date and then runs it:
+
+```
+./bobcat --cli --ip <idrac> --console vnc   # bobcat-cli; other arguments go to it
+./bobcat --gui                              # the desktop GUI
+./bobcat --ios                              # the iPad/iPhone app in the Simulator (macOS, experimental)
+```
+
+Options: `--release` (optimized Rust build), `--rebuild`, `--no-build`, `--build-only`, `--features`, `--simulators` (lists the iOS Simulators) and `--device <name|UDID>` (the Simulator to run on; a unique part of the name will do, e.g. `--device duo` or `--device '18 pro'`); `./bobcat --help` lists them. `BOBCAT_*` variables are passed on, also to the iOS app.
 
 ## bobcat-cli
 
@@ -187,7 +199,7 @@ and password; SSH and SOL show a terminal.
 - **VNC:** click the screen to send keyboard and mouse input (Ctrl+Alt+Del button provided). Compressed Zrle
   updates are requested; set `BOBCAT_ENCODING=raw` to force uncompressed Raw.
 - **TLS:** if VNC SSL encryption is enabled on the iDRAC (`bobcat-cli --enable vnc --sslebl Auto_Negotiate`),
-  tick **TLS** before connecting (or set `BOBCAT_TLS=1`). The iDRAC takes 10-15 seconds to complete the handshake.
+  keep **TLS** ticked (it is by default; untick it, or set `BOBCAT_TLS=0`, when the iDRAC's VNC is not encrypted). The iDRAC takes 10-15 seconds to complete the handshake.
   Its self-signed certificate is saved the first time you connect and a changed one blocks the connection; the
   **Certificate** button (**Host key** for SSH) shows it and can trust a new one.
 - **Keyboard:** the on-screen keyboard has US/UK/DE/FR layouts, can be dragged by its title bar, and works in every
@@ -308,4 +320,4 @@ https://ko-fi.com/richardatlateralblast
 
 `gui/ui/vendor/` contains xterm.js 5.5.0 and its fit addon (MIT licence, see `gui/ui/vendor/xterm-LICENSE`).
 
-Bobcat image: <a href="https://www.flaticon.com/free-icons/pixie-bob" title="pixie bob icons">Pixie bob icons created by Magnific - Flaticon</a>
+Bobcat icon: <a href="https://www.flaticon.com/free-icons/workplace" title="workplace icons">Workplace icons created by MEDZ - Flaticon</a>

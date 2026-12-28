@@ -92,12 +92,12 @@ pub(crate) fn login(ip: &str, user: &str, pass: &str) -> Result<Console, String>
         }
     }
     let page = std::env::var("BOBCAT_ILO_PAGE").unwrap_or_else(|_| "/irc.html".into());
-    // macOS WebKit refuses the iLO's certificate before the pinning delegate is asked (see ilo_relay.rs):
+    // macOS (and, presumably, iOS) WebKit refuses the iLO's certificate before the pinning delegate is asked (see ilo_relay.rs):
     // the view goes through a local relay there. BOBCAT_ILO_RELAY=1 / 0 forces it on / off.
     let relay = match std::env::var("BOBCAT_ILO_RELAY").as_deref() {
         Ok("1") => true,
         Ok("0") => false,
-        _ => cfg!(target_os = "macos"),
+        _ => cfg!(any(target_os = "macos", target_os = "ios")),
     };
     let (url, web_host) = if relay {
         (format!("https://127.0.0.1:{}{page}", crate::ilo_relay::ensure(ip)?), "127.0.0.1".to_string())

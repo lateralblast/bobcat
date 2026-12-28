@@ -1,8 +1,19 @@
 [package]
 name = "bobcat"
-version = "2.0.9"
+version = "2.1.0"
 edition = "2021"
 license = "CC-BY-NC-SA-4.0"
+
+# main.rs is the library root so that iOS can link the app as a static library
+# (`cargo tauri ios`); the desktop program is a one-line wrapper around start()
+[lib]
+name = "bobcat_lib"
+path = "src/main.rs"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "bobcat"
+path = "src/desktop.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -16,20 +27,24 @@ tauri = { version = "2", features = ["unstable"] }
 vnc = "0.4"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
-arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 openssl = "0.10.81"
 serde_json = "1.0.154"
 ssh2 = "0.9.6"
-portable-pty = "0.9.0"
-ctrlc = { version = "3.5.2", features = ["termination"] }
 flate2 = "1.1.10"
 keyring = "4"
-rfd = "0.17"
 ironrdp = { version = "0.17", features = ["connector", "session", "graphics", "input", "pdu", "core", "cliprdr", "displaycontrol", "dvc", "svc"] }
 ironrdp-blocking = "0.10.0"
 x509-cert = "0.3.0"
 
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+arboard = "3.6.1"
+portable-pty = "0.9.0"
+ctrlc = { version = "3.5.2", features = ["termination"] }
+rfd = "0.17"
+rusb = "0.9"
+
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 webkit2gtk = { version = "2", features = ["v2_6"] }
 gtk = "0.18"
 javascriptcore-rs = "1.1"
@@ -37,9 +52,17 @@ cairo-rs = { version = "0.18", features = ["png"] }
 x11rb = { version = "0.13", features = ["xtest"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
 security-framework = "3"
 core-foundation = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# keyring's default (macOS-style) keychain store does not build for iOS; this turns on the data-protection one
+apple-native-keyring-store = { version = "1", features = ["protected"] }
+# libssh2 needs zlib; the Xcode project does not link the system one, so build zlib into the library
+libz-sys = { version = "1", features = ["static"] }

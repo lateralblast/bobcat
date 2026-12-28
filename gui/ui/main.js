@@ -1,5 +1,11 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
+// iOS: no JVM (Java) and no ipmitool (SOL); an iPad in desktop mode reports itself as a Mac with touch
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (IOS) {
+  document.documentElement.classList.add('ios');
+  document.querySelectorAll('#proto option').forEach((o) => { if (['java', 'sol'].includes(o.value)) o.remove(); });
+}
 const cv = document.getElementById('cv');
 const ctx = cv.getContext('2d');
 // Remote framebuffer at native size; `cv` shows it scaled with a high-quality resampler.
@@ -43,7 +49,7 @@ function redraw(box) {
 }
 const $ = (id) => document.getElementById(id);
 // protocols drawn on the canvas (the remote framebuffer): they share zoom, paste, copy and the on-screen keyboard
-const isCanvas = (p) => p === 'vnc' || p === 'amt' || p === 'ard' || p === 'rdp';
+const isCanvas = (p) => p === 'vnc' || p === 'amt' || p === 'ard' || p === 'rdp' || p === 'usb';
 
 invoke('default_tls').then((t) => { $('tls').checked = t; });
 invoke('default_user').then((u) => { $('user').value = u; });
@@ -75,7 +81,7 @@ invoke('default_protocol').then(async (p) => {
   const pw = await invoke('default_password', { protocol: p });
   if (pw) $('pass').value = pw;
   await fillSaved();
-  setTimeout(() => updateIloRow(), 300); // BOBCAT_IP / BOBCAT_PROTOCOL preselect values
+  setTimeout(() => { updateIloRow(); updateBmcRows(); }, 300); // BOBCAT_IP / BOBCAT_PROTOCOL preselect values
   invoke('autoconnect').then((a) => { if (a) $('go').click(); });
 });
 
@@ -92,6 +98,8 @@ $('go').onclick = () => {
     invoke('connect_html5', { ip: $('ip').value, user: $('user').value, pass: $('pass').value, remember });
   } else if (proto === 'amt') {
     invoke('connect_amt', { ip: $('ip').value, user: $('user').value || 'admin', pass: $('pass').value, remember });
+  } else if (proto === 'usb') {
+    invoke('connect_usb_kvm', {}); // the adapter is on this computer: no address, user or password
   } else if (proto === 'ard') {
     invoke('connect_ard', { ip: $('ip').value, port: Number($('port').value), user: $('user').value, pass: $('pass').value, remember });
   } else if (proto === 'rdp') {
@@ -517,6 +525,13 @@ $('certtrust').onclick = async () => {
   try { await invoke('trust_cert', { kind: certKind() }); $('certtext').textContent = (certKind() === 'ssh' ? 'Host key' : 'Certificate') + ' trusted. Click Connect to retry.'; $('certtrust').style.display = 'none'; }
   catch (err) { $('certtext').textContent = String(err); }
 };
+$('aboutbtn').onclick = async () => {
+  let v = '';
+  try { v = await window.__TAURI__.app.getVersion(); } catch (e) {}
+  $('aboutver').textContent = v;
+  $('about').style.display = 'flex';
+};
+$('aboutclose').onclick = () => { $('about').style.display = 'none'; };
 $('certclose').onclick = () => { $('cert').style.display = 'none'; };
 
 // ---- text consoles (SSH / SOL) via xterm.js ----------------------------
@@ -567,13 +582,14 @@ let prevProto = null;
 // show only the controls that apply to the chosen protocol
 function setProto() {
   const proto = $('proto').value;
-  const kind = proto === 'vnc' || proto === 'amt' || proto === 'ard' || proto === 'rdp' ? 'vnc' : proto === 'html5' ? 'html5' : proto === 'java' ? 'java' : 'text';
+  const kind = proto === 'vnc' || proto === 'amt' || proto === 'ard' || proto === 'rdp' || proto === 'usb' ? 'vnc' : proto === 'html5' ? 'html5' : proto === 'java' ? 'java' : 'text';
   const hide = (sel, yes) => document.querySelectorAll(sel).forEach((el) => el.classList.toggle('hidden', yes));
   hide('.vnc-only', kind !== 'vnc');
   hide('.amt-only', proto !== 'amt' && proto !== 'amtsol'); // virtual media (IDE-R) of an AMT machine
   hide('.vnc-net', proto !== 'vnc' && proto !== 'ard' && proto !== 'rdp'); // port (and TLS) of a VNC server: the iDRAC's, a Mac's, or Windows' RDP port
   hide('.vnc-tls', proto !== 'vnc');           // TLS is only for the iDRAC's VNC server
-  hide('.login-only', proto === 'vnc');          // iDRAC user name: SSH, SOL and HTML5 log in
+  hide('.login-only', proto === 'vnc' || proto === 'usb');          // iDRAC user name: SSH, SOL and HTML5 log in
+  hide('.no-usb', proto === 'usb');             // the adapter is on this computer: no host
   hide('.no-html5', kind === 'html5');          // paste / copy / keyboard / text size are for the console views
   hide('.layout-sel', kind === 'java' || kind === 'text'); // the keyboard layout pasting follows
   document.querySelectorAll('#zoom .java-only').forEach((o) => { o.hidden = o.disabled = kind !== 'java' && (kind !== 'vnc' || proto === 'rdp'); }); // Stretch: the iLO Java console and the canvas protocols (not RDP, which resizes the desktop)
@@ -592,7 +608,7 @@ function setProto() {
   if (prevProto && prevProto !== proto && $('port').value === dflt(prevProto)) $('port').value = dflt(proto);
   prevProto = proto;
   // the Certificate button shows the TLS certificate (VNC, HTML5) or SSH host key; SOL has neither
-  $('certbtn').classList.toggle('hidden', proto === 'sol' || proto === 'java' || proto === 'ard');
+  $('certbtn').classList.toggle('hidden', proto === 'sol' || proto === 'java' || proto === 'ard' || proto === 'usb');
   $('certbtn').textContent = proto === 'ssh' ? 'Host key' : 'Certificate';
   if (kind === 'text') { ensureTerm(); fit.fit(); }
   reportLayout();
@@ -656,6 +672,56 @@ $('amtbootiso').onclick = confirmed($('amtbootiso'), () => {
 });
 listen('amt-note', (e) => amtNote(e.payload.text));
 
+// ---- iDRAC / iLO power and remote ISO through Redfish (the rows show with the HTML5 and Java protocols) -----
+const bmcArgs = () => ({ ip: $('ip').value, user: $('user').value || (bmcKnown[$('ip').value.trim()] === 'ilo' ? 'admin' : 'root'), pass: $('pass').value });
+const bmcNote = (text) => { $('bmcnote').textContent = text; $('bmcnote').title = text; };
+const bmcKnown = {}; // ip -> 'idrac' | 'ilo' | ''
+async function updateBmcRows() {
+  const ip = $('ip').value.trim(), ok = () => $('ip').value.trim() === ip && ['html5', 'java'].includes($('proto').value);
+  if (!ok() || !ip) { $('bmcrow').classList.add('hidden'); $('bmcmedia').classList.add('hidden'); return; }
+  if (!(ip in bmcKnown)) { try { bmcKnown[ip] = await invoke('bmc_vendor', { ip }); } catch (_) { bmcKnown[ip] = ''; } }
+  const show = ok() && !!bmcKnown[ip];
+  $('bmcrow').classList.toggle('hidden', !show);
+  $('bmcmedia').classList.toggle('hidden', !show);
+  if (show) $('bmcname').textContent = (bmcKnown[ip] === 'ilo' ? 'iLO' : 'iDRAC') + ' power';
+  document.querySelectorAll('.ilo-cli').forEach((b) => b.classList.toggle('hidden', show)); // the iLO row's own power buttons (CLI over SSH) are for the SSH and SOL views
+}
+const bmcNeedPass = (f) => () => { if (!$('pass').value) { bmcNote('enter the password first'); return; } f(); };
+function bmcConfirmed(btn, action) {
+  return () => {
+    if (!$('pass').value) { bmcNote('enter the password first'); return; }
+    if (btn.classList.contains('armed')) {
+      btn.classList.remove('armed'); btn.textContent = btn.dataset.label; clearTimeout(btn._t); action();
+    } else {
+      btn.dataset.label = btn.textContent; btn.textContent = 'Sure?'; btn.classList.add('armed');
+      btn._t = setTimeout(() => { btn.classList.remove('armed'); btn.textContent = btn.dataset.label; }, 4000);
+    }
+  };
+}
+$('bmcstatus').onclick = bmcNeedPass(() => invoke('bmc_status', bmcArgs()));
+document.querySelectorAll('#bmcrow button[data-bmc]').forEach((b) => {
+  const run = () => invoke('bmc_power', { ...bmcArgs(), action: b.dataset.bmc });
+  b.onclick = b.classList.contains('confirm') ? bmcConfirmed(b, run) : bmcNeedPass(run);
+});
+try { const last = localStorage.getItem('bobcat-bmciso'); if (last) $('bmciso').value = last; } catch (e) {}
+if (IOS) document.querySelectorAll('.no-ios').forEach((el) => el.remove());
+$('bmcbrowse').onclick = async () => {
+  const p = await invoke('pick_iso');
+  if (p) { $('bmciso').value = p; try { localStorage.setItem('bobcat-bmciso', p); } catch (e) {} }
+};
+const bmcIso = () => {
+  const iso = $('bmciso').value.trim();
+  if (!iso) { bmcNote('enter an ISO URL or choose a file first'); return null; }
+  try { localStorage.setItem('bobcat-bmciso', iso); } catch (e) {}
+  return iso;
+};
+$('bmcmount').onclick = bmcNeedPass(() => { const iso = bmcIso(); if (iso) invoke('bmc_mount', { ...bmcArgs(), iso, boot: false }); });
+$('bmceject').onclick = bmcNeedPass(() => invoke('bmc_eject', bmcArgs()));
+$('bmcmountboot').onclick = bmcConfirmed($('bmcmountboot'), () => { const iso = bmcIso(); if (iso) invoke('bmc_mount', { ...bmcArgs(), iso, boot: true }); });
+listen('bmc-note', (e) => bmcNote(e.payload.text));
+$('ip').addEventListener('change', updateBmcRows);
+$('ip').addEventListener('input', () => { clearTimeout(updateBmcRows._t); updateBmcRows._t = setTimeout(updateBmcRows, 600); });
+
 // ---- HPE iLO power and IPMI controls (the row shows for an iLO with the console protocols) -----
 const iloArgs = () => ({ ip: $('ip').value, user: $('user').value || 'admin', pass: $('pass').value });
 const iloNote = (text) => { $('ilonote').textContent = text; $('ilonote').title = text; };
@@ -701,7 +767,7 @@ $('ilosessions').onclick = iloNeedPass(() => invoke('ilo_sessions', iloArgs()));
 listen('ilo-ipmi', (e) => iloIpmiButton(e.payload));
 listen('ilo-note', (e) => iloNote(e.payload.text));
 $('ip').addEventListener('change', () => updateIloRow());
-$('proto').addEventListener('change', () => updateIloRow());
+$('proto').addEventListener('change', () => { updateIloRow(); updateBmcRows(); });
 setProto();
 
 // ---- HTML5 console embedded below the toolbar ----------------------------
@@ -710,7 +776,12 @@ setProto();
 // rest of the window to the console.
 function reportLayout() {
   if ($('proto').value !== 'html5' && $('proto').value !== 'java') return; // views placed over the console area
-  invoke('html5_layout', { height: Math.ceil($('bar').offsetHeight + $('statusbar').offsetHeight), bar: Math.ceil($('bar').offsetHeight) });
+  // the on-screen keyboard (a panel of this page) is behind the native console view on iOS, so the console leaves room for it:
+  // `reserve` is how far up from the bottom of the page the console may reach
+  const panel = document.getElementById('osk');
+  const reserve = panel && panel.style.display !== 'none' ? Math.max(0, Math.ceil(window.innerHeight - panel.getBoundingClientRect().top)) : 0;
+  invoke('html5_layout', { height: Math.ceil($('bar').offsetHeight + $('statusbar').offsetHeight), bar: Math.ceil($('bar').offsetHeight), reserve });
 }
 new ResizeObserver(reportLayout).observe($('bar'));
+window.addEventListener('resize', reportLayout);
 

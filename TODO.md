@@ -100,3 +100,22 @@ Status: [ ] open, [~] in progress, [x] done
 - [ ] build.sh: test `--target windows` (`--target linux` builds the distribution's package on Ubuntu, 1.5.2), `--arch universal`/`x64` on mac, code signing and notarization for macOS (needs an Apple developer ID), and the Windows embedded console
 - [x] `build.sh --delete-release [<version>]` (1.4.9; untried against GitHub, `--dry-run` first)
 - [x] `build.sh --release`: tag, push and GitHub release with the installers (1.4.6; only `--dry-run` tried)
+
+## iDRAC / iLO power and remote ISO (2.1.0, written, untried)
+- Try `bmc.rs` against the iDRAC (192.168.8.170) and the iLO 4 (192.168.11.23): Status, On/Off/Reset/Cycle, Mount (URL and local file), Eject, Mount and boot. Unknown until tried: iDRAC8 firmware may lack `VirtualMedia.InsertMedia` (then Dell's `DellLCService.ConnectNetworkISOImage` / `BootToNetworkISO` would be the fallback), the iLO 4 2.82 media PATCH (Redfish or `/rest/v1`), iLO 4 `Boot` override. A local firewall may ask about incoming connections for the ISO server. Also: HTTPS URL with a self-signed certificate, `TransferProtocolType`, credentials in cifs/nfs URLs, a document picker for the ISO on iOS, the image staying mounted after Disconnect.
+
+## iOS / iPad (started 2.1.0)
+- Done: crate compiles and the app starts in the simulator; desktop-only code stubbed (`src/unsupported.rs`); HTML5 console on an iDRAC (`src/html5_ios.rs`, user-confirmed picture and keyboard).
+- Next: touch input for the canvas (tap, drag, long-press = right click, two-finger scroll); test VNC/ARD/RDP/AMT against the real devices from the simulator; clipboard through a Tauri plugin; ISO picker (document picker) for AMT IDE-R; native SSH console without a PTY; AMT SOL check; app icons; signing team and a real iPad; TestFlight. HTML5 on iOS still to try: touch/mouse in the console, on-screen keyboard, rotation/split-view layout, Paste, a real iPad.
+
+## USB VGA+KM adapter (VID 0x152A, PID 0x8463), started 2026-12-28
+- [~] Clean-room video decoder: `gui/src-tauri/src/usb_kvm_codec.rs` (8 unit tests, `cargo test --lib usb_kvm_codec`; format in RESEARCH.md). Decodes the R730 capture to a clean login screen. Still to do: check it against the server's own console; other video modes; partial edge tiles.
+- [ ] USB reader in Rust (`rusb`): claim the interface, the attach sequence (`v`, `s`, `e`, `g`, then the FPGA image from the vendor app's `ulcvm.fgz`), read bulk IN 0x82, reconnect when the device is replugged. Blocked on the FPGA image being shipped: the user's installed app has it; decide whether bobcat loads it from the installed app or a user-supplied file.
+- [x] (2026-12-28) Keyboard and mouse: `usb_kvm.rs` (`send_key`, `send_mouse`), `usb_kvm_rfb.rs` (RFB server, keysym to HID map), GUI protocol "USB KVM" (VNC canvas over the local RFB port). Keys tested on the R730 login prompt (live test `cargo test --lib usb_kvm::bridge_tests -- --ignored`).
+- [x] (2026-12-28) Pointer in the GUI works (user-confirmed: mouse works with the USB KVM protocol).
+- [ ] Wheel direction in the GUI not confirmed (dz -1 up, as the vendor sends it).
+- [ ] USB KVM: the picture stays at its start size when the server changes resolution (needs a new session or a DesktopSize message).
+- [ ] USB KVM: a command-line option (`bobcat-cli`), and check the GUI session with `BOBCAT_DEBUG=1` on a real run.
+- [ ] Version bump, CHANGELOG and README entry once the user-visible protocol works.
+- [x] (2026-12-28) Rust USB session (`usb_kvm.rs`, rusb): status, `g`/`i`, FPGA load from the vendor app's image when the device reports none, picture capture. Works on the R730 with the vendor app closed; the CLI test is `cargo test --lib usb_kvm::device_tests -- --ignored capture_to_file` (`BOBCAT_KVM_OUT`, `BOBCAT_KVM_SECS`, `BOBCAT_KVM_DUMP`).
+- [ ] Missed tiles after resync (black squares in the R730 picture): check whether a refresh (`i` again) fills them.

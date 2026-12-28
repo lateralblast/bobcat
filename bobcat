@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Run Bobcat from the source tree, building it first when it is out of date.
+#   ./bobcat --cli [args...]     the command line program (bobcat-cli); args go to it
+#   ./bobcat --gui [args...]     the desktop GUI (gui/src-tauri); args go to it
+#   ./bobcat --ios [options]     the iOS app in the Simulator (macOS only)
+# Options (before or after the target):
+#   --release       build and run the optimized binary (--cli, --gui; the iOS app is always a debug build)
+#   --rebuild       build even if everything looks current
+#   --no-build      never build; fail if there is nothing to run
+#   --build-only    build, do not run
+#   --device NAME   iOS: the Simulator to run on: a name, a part of one that is unique (e.g. duo, '18 pro') or a UDID
+#                   (default: $BOBCAT_IOS_DEVICE, else a booted iPad, else any booted one, else the first iPad)
+#   --simulators    list the iOS Simulators and exit
+#   --features F    extra Cargo features (the iOS build always adds "vendored")
+#   -h, --help      this text
+# Everything else is passed to the program. Use `--` to pass something that clashes with the options above.
+# BOBCAT_* environment variables reach the iOS app too (e.g. BOBCAT_DEBUG=1 BOBCAT_PROTOCOL=rdp ./bobcat --ios).
+# The Rust build checks itself (cargo); the iOS build is skipped when no source file is newer than the
+# built app (an Xcode build takes minutes). License: CC BY-NC-SA 4.0 (LICENSE.md).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GUI="$ROOT/gui/src-tauri"
+BUNDLE_ID="au.com.lateralblast.bobcat"
+
+usage() { awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit "${1:-0}"; }
+die() { echo "bobcat: $*" >&2; exit 1; }
+
+# simulators [wanted]: with no argument list the available iOS Simulators; with one, print "name<TAB>udid" of the
+# match (a UDID, a name, a name without "iPhone "/"iPad ", or a part of a name; the newest iOS wins when a name
+# exists on several; an ambiguous part is an error). Without a wanted device: a booted iPad, else any booted
+# one, else the first iPad (else the first device).
+simulators() {
+  xcrun simctl list devices available -j | python3 -I -c '
+import json, re, sys
+wanted = sys.argv[1].strip().lower() if len(sys.argv) > 1 else None
+found = []
+for runtime, devs in json.load(sys.stdin).get("devices", {}).items():
+    m = re.search(r"iOS-(\d+(?:-\d+)*)$", runtime)
+    if m:
+        found += [dict(d, ios=m.group(1).replace("-", ".")) for d in devs]
+found.sort(key=lambda d: ([-int(n) for n in d["ios"].split(".")], d["name"]))
+if not found:
+    sys.exit("no iOS Simulators found: add one in Xcode (Window > Devices and Simulators)")
+if wanted is None:
+    w = max(len(d["name"]) for d in found)
+    for d in found:
+        print("%-*s  iOS %-5s %s" % (w, d["name"], d["ios"], "(booted)" if d["state"] == "Booted" else ""))
+    sys.exit(0)
+if wanted:
+    for hits in ([d for d in found if d["udid"].lower() == wanted],
+                 [d for d in found if d["name"].lower() == wanted],
+                 [d for d in found if re.sub(r"^(iphone|ipad) ", "", d["name"].lower()) == wanted],
+                 [d for d in found if wanted in d["name"].lower()]):
+        names = sorted({d["name"] for d in hits})
+        if len(names) > 1:
+            sys.exit("%r matches more than one Simulator: %s" % (wanted, ", ".join(names)))
+        if hits:
+            print(hits[0]["name"] + "\t" + hits[0]["udid"]); sys.exit(0)
+    sys.exit("no Simulator matches %r (./bobcat --simulators lists them)" % wanted)
+booted = [d for d in found if d["state"] == "Booted"]
+ipads = [d for d in found if d["name"].startswith("iPad")]
+pick = next((d for d in booted if d["name"].startswith("iPad")), booted[0] if booted else (ipads or found)[0])
+print(pick["name"] + "\t" + pick["udid"])
+' ${1+"$1"}
+}
+
+target="" profile=debug rebuild=0 nobuild=0 buildonly=0 listsims=0 device="${BOBCAT_IOS_DEVICE:-}" features=""
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cli|--gui|--ios) [ -z "$target" ] || die "only one of --cli, --gui, --ios"; target="${1#--}" ;;
+    --release) profile=release ;;
+    --rebuild) rebuild=1 ;;
+    --no-build) nobuild=1 ;;
+    --build-only) buildonly=1 ;;
+    --simulators) listsims=1 ;;
+    --device) [ $# -ge 2 ] || die "--device needs a value"; device="$2"; shift ;;
+    --features) [ $# -ge 2 ] || die "--features needs a value"; features="$2"; shift ;;
+    -h|--help) usage 0 ;;
+    --) shift; args+=("$@"); break ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+if [ "$listsims" = 1 ]; then
+  [ "$(uname -s)" = Darwin ] || die "--simulators needs a Mac with Xcode"
+  simulators
+  echo; echo "Run on one with: ./bobcat --ios --device NAME   (a part of the name will do if it is unique, e.g. 'duo' or '18 pro'; or set BOBCAT_IOS_DEVICE)"
+  exit 0
+fi
+[ -n "$target" ] || usage 1
+[ "$rebuild" = 1 ] && [ "$nobuild" = 1 ] && die "--rebuild and --no-build contradict each other"
+
+# newest_than <file> <paths...>: is any file under the paths newer than <file>?
+newer_than() {
+  local ref="$1"; shift
+  [ -e "$ref" ] || return 0
+  [ -n "$(find "$@" -type f -newer "$ref" -print -quit 2>/dev/null)" ]
+}
+
+# cargo_build <dir> [extra cargo args]: cargo decides what is stale
+cargo_build() {
+  local dir="$1"; shift
+  local flags=()
+  [ "$profile" = release ] && flags+=(--release)
+  [ -n "$features" ] && flags+=(--features "$features")
+  (cd "$dir" && cargo build ${flags[@]+"${flags[@]}"} "$@")
+}
+
+case "$target" in
+  cli)
+    bin="$ROOT/target/$profile/bobcat-cli"
+    [ "$nobuild" = 1 ] || cargo_build "$ROOT"
+    [ -x "$bin" ] || die "$bin does not exist (build it first)"
+    [ "$buildonly" = 1 ] && exit 0
+    exec "$bin" ${args[@]+"${args[@]}"}
+    ;;
+
+  gui)
+    bin="$GUI/target/$profile/bobcat"
+    if [ "$nobuild" != 1 ]; then
+      # the page is embedded at compile time; cargo does not watch gui/ui
+      if newer_than "$bin" "$ROOT/gui/ui"; then touch "$GUI/src/main.rs"; fi
+      cargo_build "$GUI"
+    fi
+    [ -x "$bin" ] || die "$bin does not exist (build it first)"
+    [ "$buildonly" = 1 ] && exit 0
+    exec "$bin" ${args[@]+"${args[@]}"}
+    ;;
+
+  ios)
+    [ "$(uname -s)" = Darwin ] || die "the iOS app can only be built and run on a Mac"
+    app="$GUI/gen/apple/build/arm64-sim/bobcat.app"
+    if [ "$nobuild" != 1 ]; then
+      if [ "$rebuild" = 1 ] || newer_than "$app/bobcat" \
+          "$GUI/src" "$GUI/Cargo.toml" "$GUI/Cargo.lock" "$GUI/build.rs" "$GUI/tauri.conf.json" \
+          "$GUI/Info.ios.plist" "$GUI/java" "$ROOT/gui/ui" "$GUI/icons"; then
+        # the page is embedded at compile time
+        touch "$GUI/src/main.rs"
+        [ -d "$GUI/gen/apple" ] || (cd "$GUI" && cargo tauri ios init)
+        echo "bobcat: building the iOS app (a few minutes)..."
+        feat="vendored${features:+,$features}"
+        (cd "$GUI" && cargo tauri ios build --debug --target aarch64-sim -- --features "$feat")
+      else
+        echo "bobcat: the iOS app is current"
+      fi
+    fi
+    [ -d "$app" ] || die "$app does not exist (build it first)"
+    [ "$buildonly" = 1 ] && exit 0
+
+    # pick the Simulator (see simulators above)
+    picked="$(simulators ${device:+"$device"})" || exit 1
+    name="${picked%%$'\t'*}"; udid="${picked##*$'\t'}"
+    echo "bobcat: Simulator $name"
+    xcrun simctl boot "$udid" 2>/dev/null || true   # already booted is fine
+    # Xcode 27 replaced Simulator.app with DeviceHub.app, which shows the Simulator's screen
+    xcode="$(xcode-select -p)"
+    for w in "$xcode/../Applications/DeviceHub.app" "$xcode/Applications/Simulator.app"; do
+      [ -d "$w" ] && { open "$w"; break; }
+    done
+    # first boot of a Simulator can take minutes; wait for it to be usable
+    xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
+    xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
+    xcrun simctl install "$udid" "$app"
+    # BOBCAT_* variables reach the app through the SIMCTL_CHILD_ prefix
+    while IFS='=' read -r k v; do
+      export "SIMCTL_CHILD_$k=$v"
+    done < <(env | grep '^BOBCAT_' || true)
+    # --console-pty shows the app's output here until it exits (Ctrl+C leaves the app running)
+    exec xcrun simctl launch --console-pty "$udid" "$BUNDLE_ID" ${args[@]+"${args[@]}"}
+    ;;
+esac

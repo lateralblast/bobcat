@@ -16,6 +16,8 @@
   button { padding: 4px 12px; flex: none; white-space: nowrap; }
   #statusbar { flex: none; box-sizing: border-box; height: 28px; padding: 0 10px; display: flex; align-items: center;
                background: #2a2a38; border-top: 1px solid #444; position: relative; z-index: 5; }
+  html.ios #bar button, html.ios #bar select, html.ios #bar input[type=text], html.ios #bar input:not([type]), html.ios #bar input[type=password] { border-radius: 5px; }
+  html.ios #bar button { -webkit-appearance: none; appearance: none; background: #f2f2f2; color: #000; border: 1px solid #444; }
   #status { opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #wrap { box-sizing: border-box; flex: 1; background: #000; min-height: 0; overflow: auto; }
   #sel { position: fixed; border: 1px dashed #6cf; background: rgba(100,200,255,.15); pointer-events: none; display: none; }
@@ -32,9 +34,14 @@
   .osk-row button:hover { background: #4a4a60; }
   .osk-row button.on { background: #3b7ddd; border-color: #6cf; }
   button.confirm.armed { background: #c0392b; color: #fff; }
-  #cert, #jre { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 20; }
-  #cert .box, #jre .box { background: #2a2a38; border: 1px solid #555; border-radius: 8px; padding: 16px; max-width: 640px; width: 90vw; }
+  #cert, #jre, #about { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 20; }
+  #cert .box, #jre .box, #about .box { background: #2a2a38; border: 1px solid #555; border-radius: 8px; padding: 16px; max-width: 640px; width: 90vw; }
   #cert pre, #jre pre { white-space: pre-wrap; word-break: break-all; margin: 0 0 12px; font: 13px monospace; }
+  #about .box { text-align: center; }
+  #about img { width: 96px; height: 96px; }
+  #about h2 { margin: 8px 0 0; }
+  #about p { margin: 8px 0; font-size: 13px; }
+  #about .small { opacity: .75; font-size: 12px; }
   #cert .warn { color: #ff8080; }
   .hidden { display: none !important; }
   #html5note, #javanote { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: .75; background: #000; }
@@ -55,16 +62,17 @@
       <option value="java">Java</option>
       <option value="amt">AMT</option>
       <option value="ard">ARD</option>
+      <option value="usb">USB KVM</option>
       <option value="rdp">RDP</option>
       <option value="ssh">SSH</option>
       <option value="sol">SOL</option>
       <option value="amtsol">AMT SOL</option>
     </select>
-    <label>Host <input id="ip" value="192.168.8.98" size="16" placeholder="iDRAC IP"></label><span class="vnc-net">:<input id="port" value="5901" size="5" aria-label="Port" title="Port"></span>
+    <label class="no-usb">Host <input id="ip" value="192.168.8.98" size="16" placeholder="iDRAC IP"></label><span class="vnc-net">:<input id="port" value="5901" size="5" aria-label="Port" title="Port"></span>
     <label class="login-only">User <input id="user" value="" size="10" placeholder="iDRAC / AMT user"></label>
     <label>Pass <input id="pass" type="password" size="10" placeholder="VNC password"></label>
     <label title="Keep the password in the OS keychain (saved once the login works)"><input id="remember" type="checkbox"> Remember</label>
-    <label class="vnc-net vnc-tls" title="Use when the iDRAC VNC SSL encryption is enabled"><input id="tls" type="checkbox"> TLS</label>
+    <label class="vnc-net vnc-tls" title="Use when the iDRAC VNC SSL encryption is enabled"><input id="tls" type="checkbox" checked> TLS</label>
     <button id="go">Connect</button>
     <button id="stop">Disconnect</button>
   </div>
@@ -87,6 +95,7 @@
         <option value="fit">Fit window</option>
         <option value="stretch" class="java-only" hidden disabled>Stretch to window</option>
       </select>
+    <button id="aboutbtn" title="About Bobcat">About</button>
   </div>
   <div class="row amt-only hidden" id="mediarow">
     <label title="A CD/DVD image on this computer, served to the AMT machine as a virtual CD/DVD drive (IDE-R). It stays served until you Unmount.">ISO <input id="iso" size="38" placeholder="CD/DVD image (.iso)"></label>
@@ -126,13 +135,30 @@
   <div class="row hidden" id="ilorow">
     <span title="Power and IPMI controls of the HPE iLO (its CLI over SSH)">iLO power</span>
     <button id="ilostatus" title="Power state and whether IPMI over LAN is on">Status</button>
-    <button data-ilo="on">On</button>
-    <button data-ilo="reset" class="confirm" title="Click twice: this restarts the server">Reset</button>
-    <button data-ilo="off" class="confirm" title="Click twice: this shuts the server down (power button press)">Off</button>
-    <button data-ilo="off-hard" class="confirm" title="Click twice: this cuts the power (power button held)">Hard off</button>
+    <button class="ilo-cli" data-ilo="on">On</button>
+    <button class="ilo-cli confirm" data-ilo="reset" title="Click twice: this restarts the server">Reset</button>
+    <button class="ilo-cli confirm" data-ilo="off" title="Click twice: this shuts the server down (power button press)">Off</button>
+    <button class="ilo-cli confirm" data-ilo="off-hard" title="Click twice: this cuts the power (power button held)">Hard off</button>
     <button id="iloipmi" title="Switch IPMI over LAN on in the iLO (needed by the SOL protocol). Press Status to see its state.">Enable IPMI</button>
     <button id="ilosessions" title="List the iLO's open sessions (web, consoles, SSH, IPMI)">Sessions</button>
     <span id="ilonote" title="Result of the last action"></span>
+  </div>
+  <div class="row hidden" id="bmcrow">
+    <span id="bmcname" title="Power actions through the BMC's Redfish interface">Power</span>
+    <button id="bmcstatus" title="Power state, next start and the mounted ISO">Status</button>
+    <button data-bmc="on">On</button>
+    <button data-bmc="reset" class="confirm" title="Click twice: this restarts the server">Reset</button>
+    <button data-bmc="cycle" class="confirm" title="Click twice: this power-cycles the server">Cycle</button>
+    <button data-bmc="off" class="confirm" title="Click twice: this shuts the server down (gracefully when it can)">Off</button>
+    <button data-bmc="off-hard" class="confirm" title="Click twice: this cuts the power">Hard off</button>
+    <span id="bmcnote" title="Result of the last action"></span>
+  </div>
+  <div class="row hidden" id="bmcmedia">
+    <label title="A CD/DVD image for the server's virtual CD: a URL the BMC can read (http://, https://, nfs://, cifs://), or a file on this computer, which Bobcat serves to the BMC until you Eject">ISO <input id="bmciso" size="38" placeholder="URL, or an .iso file on this computer"></label>
+    <button id="bmcbrowse" class="no-ios">Browse...</button>
+    <button id="bmcmount" title="Mount the image as the virtual CD">Mount</button>
+    <button id="bmceject">Eject</button>
+    <button id="bmcmountboot" class="confirm" title="Mount the image, boot from it once and restart (or switch on) the server">Mount and boot</button>
   </div>
 </div>
 <div id="term" class="hidden"></div>
@@ -144,6 +170,14 @@
 <div id="cert"><div class="box"><pre id="certtext"></pre>
   <button id="certtrust" style="display:none">Trust this certificate</button>
   <button id="certclose">Close</button></div></div>
+<div id="about"><div class="box">
+  <img src="bobcat.png" alt="Bobcat">
+  <h2>Bobcat</h2>
+  <p class="small">Version <span id="aboutver"></span></p>
+  <p><b>B</b>MC <b>O</b>ut-of-band <b>B</b>rowser, <b>C</b>onsole <b>A</b>ccess <b>T</b>ool: remote consoles for Dell iDRAC, HP iLO 4 and Intel AMT (vPro) management controllers, a Mac's Screen Sharing and Windows Remote Desktop, with SSH and Serial over LAN terminals, copy and paste and an on-screen keyboard.</p>
+  <p class="small">Licensed under CC BY-NC-SA 4.0.</p>
+  <p class="small">Bobcat icon: Workplace icons created by MEDZ - Flaticon (flaticon.com/free-icons/workplace)</p>
+  <button id="aboutclose">Close</button></div></div>
 <div id="jre"><div class="box"><pre id="jretext">The Java console needs a Java 8 runtime, and this computer has none that bobcat can use.
 
 bobcat can download Azul Zulu 8 (the Intel build, about 100 MB; it runs under Rosetta on Apple Silicon) into ~/.config/bobcat/java. Its SHA-256 checksum is checked against the one Azul publishes before it is unpacked. Nothing is installed system-wide.</pre>

@@ -8,11 +8,16 @@
 //           keypress / keyup there and maps them to USB keys) or on the iLO's canvas `rc_video`
 //  - copy:  a WebKit snapshot of the console, cropped to the page's canvas and read with tesseract
 
+#[cfg(target_os = "linux")]
 use std::sync::mpsc;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(not(target_os = "ios"))]
+use tauri::Manager;
 
+#[cfg(not(target_os = "ios"))]
 use crate::html5::LABEL;
 
 /// JavaScript that types `text` into the viewer, US layout, as real-looking key events.
@@ -91,8 +96,13 @@ pub fn paste_keys(app: &AppHandle, keys: Option<Vec<PasteKey>>) -> Result<usize,
     if n > 10_000 {
         return Err(format!("clipboard too large ({n} characters, max 10000)"));
     }
-    let wv = app.get_webview(LABEL).ok_or("the HTML5 console is not open")?;
-    wv.eval(paste_script(&text, keys.as_deref())).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "ios")]
+    crate::html5_ios::eval(app, paste_script(&text, keys.as_deref()))?;
+    #[cfg(not(target_os = "ios"))]
+    {
+        let wv = app.get_webview(LABEL).ok_or("the HTML5 console is not open")?;
+        wv.eval(paste_script(&text, keys.as_deref())).map_err(|e| e.to_string())?;
+    }
     Ok(n)
 }
 
@@ -102,8 +112,13 @@ pub fn html5_zoom(app: AppHandle, factor: f64) -> Result<(), String> {
 }
 
 pub fn zoom(app: &AppHandle, factor: f64) -> Result<(), String> {
-    let wv = app.get_webview(LABEL).ok_or("the HTML5 console is not open")?;
-    wv.set_zoom(factor.clamp(0.25, 4.0)).map_err(|e| e.to_string())
+    #[cfg(target_os = "ios")]
+    return crate::html5_ios::zoom(app, factor.clamp(0.25, 4.0));
+    #[cfg(not(target_os = "ios"))]
+    {
+        let wv = app.get_webview(LABEL).ok_or("the HTML5 console is not open")?;
+        wv.set_zoom(factor.clamp(0.25, 4.0)).map_err(|e| e.to_string())
+    }
 }
 
 /// Run JavaScript in the console page and return the string it evaluates to.
@@ -257,5 +272,21 @@ pub fn copy_text(app: &AppHandle) -> Result<String, String> {
     {
         let _ = app;
         Err("copying text from the HTML5 console is only implemented on Linux".into())
+    }
+}
+
+/// A key of the page's on-screen keyboard, sent to the console as key events (iOS: the panel is a web page, the console another).
+/// `name` is the panel's key name (Esc, Del, Up, F5, ...) or `ch` a character.
+#[tauri::command]
+pub fn html5_osk_key(app: AppHandle, name: Option<String>, ch: Option<String>, ctrl: bool, alt: bool, shift: bool) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        let j = |v: &Option<String>| serde_json::to_string(v).unwrap_or_else(|_| "null".into());
+        return crate::html5_ios::eval(&app, format!("window.__bobcatKey && window.__bobcatKey({}, {}, {ctrl}, {alt}, {shift});", j(&name), j(&ch)));
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, name, ch, ctrl, alt, shift);
+        Err("the page's on-screen keyboard only drives the HTML5 console on iOS".into())
     }
 }

@@ -197,3 +197,62 @@ Sources: HPE Community threads (DL360p Gen8 keystrokes repeated: community.hpe.c
 ## ARD login refused with "All users" (2026-10-21, 192.168.11.132, macOS "Golden Gate")
 
 Security types offered: 30, 33, 36, 35 (RFB 3.889). The type 30 exchange completed and the Mac answered "Authentication or authorization failure" although Screen Sharing was set to "All users". Adding the user by name under Sharing > Screen Sharing > Allow access for fixed it (user-confirmed). Not a bobcat bug; the error message now says so.
+
+## USB VGA+KM adapter (VID 0x152A, PID 0x8463, "Analog VGA+KM to USB Adapter", 2026-12-28)
+
+Connected to a Dell R730 VGA port, USB to the Mac. Probed read-only with pyusb (libusb from Homebrew, `DYLD_LIBRARY_PATH=/opt/homebrew/lib`); nothing was written to the device.
+
+- Device class 0, one configuration, one interface: class 0xFF (vendor specific), sub 0, protocol 0. Manufacturer "Generic", serial 9C496371D29A9FCE, 98 mA.
+- Endpoints: 0x82 IN bulk 512; 0x85 IN bulk 512; 0x83 IN interrupt 64 (interval 10); 0x04 OUT bulk 512; 0x05 OUT bulk 512.
+- Interrupt endpoint 0x83: a 36-byte message, starting `53 00 .. 01 ..` (byte 12 = 1), identical for 15 s. It does not change with the R730 connected; probably a heartbeat or status.
+- Bulk IN endpoints 0x82 and 0x85: silent for 3 s with nothing sent. The video or status stream probably starts only after the host sends something on the OUT endpoints.
+- Not sent: any OUT data. The KM side of the adapter types into the server, so an unknown command could send keystrokes to the R730. Next step is a USB capture of the vendor's own software (Windows VM with USBPcap), then decode the OUT commands and the bulk IN frames.
+- Scripts were scratch only (`scratchpad/dump.py`, `listen.py`, `int.py`).
+
+### Vendor protocol, from "USB Crash Cart Adapter" 124.0517 (Digital Multitools Inc.)
+Read from the installed app's Python 2.7 code (`/Applications/USB Crash Cart Adapter.app/Contents/Resources`, `lib/python2.7/site-packages.zip`: `vsproto.pyc`, `adapter.pyc`, `usbcon/macusb.pyc`; decompiled with uncompyle6 into the scratchpad, not copied into the repo). The app's USB transport is a native module (`iokitext`) that is not in the bundle, so the endpoint roles below are inferred, not checked.
+
+- The app holds the adapter exclusively: a second claim fails with Access denied (errno 13) while it runs.
+- Messages are one command byte plus a payload. Commands go out on the host-to-device path (`write`), FPGA and firmware data as 512-byte blocks (`f`, `>HH` seq and length, 507 bytes of data) on the same path at high speed. Replies and status arrive on the interrupt IN endpoint (`read`).
+- Status `S` (35-byte payload, `>6B2H3BHLB15s`): fpgaLoaded, fpgaPowered, kbdType, kmOkay, leds, noVideo, w, h, hz, pixPerClk, savedPos, ticks, words, fps, misc (15 bytes). Our 36-byte message at attach had only pixPerClk = 1 set, so the FPGA was not loaded. That is why the bulk IN endpoints were silent.
+- Attach sequence (adapter `_initDevice` and `attachDevice`): `v` (versions), `s` (status), `b` (channel select, CC2 only), `e` (file transfer disabled), then `g` (start video stream), and `loadFpga`, which sends the FPGA image (`ulcvm.fgz` for HW_CRASHCART2 = "CrashCart2", gunzips to 341160 bytes; the code's expected size 149516 is for the other hardware) as `f` blocks.
+- Commands used later: `m` (mouse event `>BB3h`: absMode, buttons, x, y, dz), `k` (key event `>4B`: usage, meta mask, down, allUp), `i` (I-frame), `r` (video reset), `j` (video mode get), `d` (DDC), `h` (hot plug), and file transfer `c`, `n` (reboot), `o` (burn fuse, never send).
+- Video comes from a separate bulk read (`readVideo`), handed to the video sink (`framebuffer.py`, `vidcanvas.py`, not read yet).
+- The keyboard and mouse events are sent to the server; `m`/`k` must not be sent in the first tests.
+
+### Bring-up on the R730 (2026-12-28), what happened
+- Right after the vendor app was quit, the adapter still reported fpgaLoaded=1, fpgaPowered=1, 1024x768@60, kmOkay=1, pixPerClk=1. So the app leaves a working state behind. The bulk video endpoints (0x82, 0x85) still stayed silent because no `g` had been sent.
+- Sending `v`, `s`, `e` (in that order) worked: `V` reply (60 bytes, firmware string "18.17.5151223") and `S` replies. After `e` the device sent nothing for a moment, and the next status showed fpgaLoaded=0.
+- A full FPGA load of `ulcvm.fgz` (673 `f` blocks of 512 bytes on 0x04) got no `F` (good) or `X` (bad) reply. Status stayed fpgaLoaded=0 over 15 s of polling and later attempts, and a later `v` got no `V` reply. The adapter appears stuck; the state after my writes is not understood.
+- Working theory, not verified: the `e` (file transfer disable) or the first FPGA write leaves the device in a state that needs a power cycle. Next test: a fresh start (unplug and replug, or let the vendor app load the FPGA, then quit it), then a read-only probe: status, `g`, read 0x82 and 0x85. No writes beyond the `g`.
+- Video ep 0x82/0x85 unverified; keyboard and mouse still untested.
+
+### Video works (2026-12-28, after the adapter was reset)
+- Read-only status showed fpgaLoaded=1, 1024x768@60 after the vendor app was quit and reopened. Sending `g` starts the stream on bulk IN 0x82 at about 330 KB/s (16 KB transfers). 0x85 stayed silent.
+- `i` (I-frame request, as the vendor's `doIFrame`) after `g`, and a 10 s capture: the frame shows the R730's text console (`Ubuntu 26.04.1 LTS r730p0 tty1`, `r730p0 login:`). Diagonal black/white bands are regions not refreshed yet; the text is clean.
+- Decoding: the vendor's native `fbext_darwin.so` (`lib-dynload`, exports `initfbext`) decodes the stream. Its calls: `createBuffer(W, H)`, `videoSink(chunk)` returns (trouble, hasFirstTile), `toRGBString(x, y, w, h, scale)` with x, y, w, h in 16-pixel tiles, returns an RGBA buffer of w*h*256*4 bytes (full frame: w=64, h=48). This runs only in the app's own Python 2.7 for analysis; bobcat must not depend on it or ship it. A clean implementation needs the tile format, either from the disassembly or from captures.
+- Analysis scripts are in the scratchpad (`capture.py`, `decode_vendor.py`, `video_3s.bin`, `frame3.png`), not in the repo.
+
+### Video stream format (clean-room decoder, `gui/src-tauri/src/usb_kvm_codec.rs`, 2026-12-28)
+Derived from the bytes of the 10 s R730 capture and from black-box runs of the vendor decoder on synthetic streams. The vendor's decoder code was not read for this; only its output was used.
+- The stream is 16-bit little-endian words. A tile record is 258 words: a first word (`0x0841` on the console background; other values such as `0x2103` and `0x10a2` appear on other tiles; it does not change the picture), an address `(row << 7) | column` (bit 15 ignored), then 256 RGB565 pixels in row-major order inside a 16x16 tile. Tiles are in arbitrary order; the last record for a tile wins.
+- RGB565 expands by shifting, with no bit replication: `R<<3, G<<2, B<<3` (0xffff gives 248,252,248).
+- A filler of 194 words, starting with two `0xffff` words (four on some fillers) then zeros (corrected 2026-12-28: a filler with two words was rejected, which made the decoder lose tiles at every such filler; the live stream then parses with no breaks over 20 s), appears about every 16 KB of the stream (every 8192 words, at `8192k - 130`). It carries no picture.
+- The vendor decoder is not a complete reference. With a filler in a synthetic stream it leaves out a run of tiles after it (26 to 110 tiles, the length varies with where the filler is). Its picture of the R730 is therefore striped with black (transparent) areas. The Rust decoder applies every record and gives a clean "r730p0 login:" screen. The text is the same wherever both draw it, so this is the evidence; the user should compare with the server's own console to confirm.
+- The 10 s capture parses exactly with the grammar above: 3132 tile records and 99 fillers, nothing left over.
+- Not covered yet: video modes other than 1024x768 (the address field already allows 128 columns and 256 rows; the frame size comes from the status message), partial tiles at the edges of non-multiple-of-16 sizes, and what the second header word's flag means (ignored so far).
+
+### Live capture from the R730 with the Rust session (2026-12-28)
+- `usb_kvm.rs` opens the adapter (rusb 0.9, libusb 1.0.30), reads status ('S': 1024x768 at 60 Hz, FPGA loaded, keyboard OK), sends `g`, waits 0.3 s, then `i`. The 0.3 s is needed: `i` sent straight after `g` gave a partial picture.
+- A 12 s capture is 1.67 MB and gives the login screen (`rs_c.png` in the scratchpad: "Ubuntu 26.04.1 LTS r730p0 tty1 / r730p0 login:"), with a few black tiles.
+- The first attempt drifted out of step at the start of the stream: a capture can begin mid-record, and the parser then read every later record one word off. The fix is in the parser: it starts unsynchronised, accepts a position only after three good records in a row (fillers allowed between), and searches forward after a break. The black tiles fall where it skipped words (968 words, 6 resyncs in the 12 s run).
+- The 0x0841 first word and the grammar are unchanged; the stream format section above still holds.
+
+### Keyboard and pointer commands (2026-12-28)
+From the vendor's command layer (`adapter.py`: `sendKey`, `sendMouse`) and its mouse module (`mouse.py`, `MouseState`), read for the command layout only:
+- `k`: `>4B` = usage, meta mask, down, all-up. The vendor always sends meta 0 and sends modifiers as usages 224 to 231. `all-up` is set when no key is held after the event.
+- `m`: `>BB3h` = absolute flag (1 absolute), buttons (1 left, 2 right, 4 middle), x, y (signed 16-bit picture pixels, `remapMouse` maps the window to the picture), dz (wheel; the vendor sends `-rotation`, so wheel up is negative).
+- The vendor presses a key once (down, then up); the modifier path uses the same command.
+- Sent by the Rust session and checked on the R730: lower case, `A!` (implicit Shift) and Backspace reach the login prompt; the pointer commands are accepted without an error. The text console shows no pointer, so the position and wheel direction are not verified yet.
+
+- User-confirmed in the GUI (2026-12-28): the mouse works with the USB KVM protocol. The wheel direction is still unconfirmed.
