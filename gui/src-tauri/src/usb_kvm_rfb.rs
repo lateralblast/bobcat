@@ -185,12 +185,22 @@ fn skip(s: &mut TcpStream, n: usize) -> bool {
 /// answered with the tiles that changed.
 fn write_loop(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     let mut full_sent = false;
+    let mut seen_generation = shared.inner.lock().unwrap().generation;
     loop {
-        let snap = {
+        let update = {
             let mut g = shared.inner.lock().unwrap();
             loop {
                 if g.stop {
                     return Ok(());
+                }
+                if g.generation != seen_generation && g.requested.is_some() {
+                    // the picture changed size: answer the request with a DesktopSize message; the
+                    // client then asks for the whole new picture
+                    seen_generation = g.generation;
+                    g.requested = None;
+                    full_sent = false;
+                    let (w, h) = (g.decoder.width(), g.decoder.height());
+                    break desktop_size(w, h);
                 }
                 if let Some(incremental) = g.requested {
                     if !full_sent {
@@ -206,14 +216,13 @@ fn write_loop(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                         full_sent = true;
                         // copy the 16-bit pixels while locked; the USB thread waits for this lock
                         // to decode, and a stall there lets the adapter drop video data
-                        break snapshot(&g.decoder, &rects);
+                        break encode(&snapshot(&g.decoder, &rects));
                     }
                 }
                 let (ng, _) = shared.cond.wait_timeout(g, Duration::from_millis(100)).unwrap();
                 g = ng;
             }
         };
-        let update = encode(&snap);
         crate::usb_kvm::debug(&format!("update {} bytes", update.len()));
         s.write_all(&update)?;
     }
@@ -248,6 +257,17 @@ fn rectangles(cols: usize, rows: usize, w: usize, h: usize, dirty: &[bool], full
             }
         }
     }
+    out
+}
+
+/// A FramebufferUpdate with one DesktopSize pseudo-rectangle (encoding -223, no pixels).
+fn desktop_size(w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8, 0];
+    out.extend_from_slice(&1u16.to_be_bytes());
+    for v in [0usize, 0, w, h] {
+        out.extend_from_slice(&(v as u16).to_be_bytes());
+    }
+    out.extend_from_slice(&(-223i32).to_be_bytes());
     out
 }
 
@@ -415,6 +435,8 @@ fn char_usage(c: char) -> Option<(u8, bool)> {
         '1'..='9' => (30 + (c as u8 - b'1'), false),
         '0' => (39, false),
         ' ' => (44, false),
+        '\n' | '\r' => (40, false), // Return (a paste of a newline)
+        '\t' => (43, false),         // Tab
         '-' => (45, false),
         '=' => (46, false),
         '[' => (47, false),
@@ -465,6 +487,8 @@ mod tests {
         assert_eq!(keysym_usage('!' as u32), Some((30, true)));
         assert_eq!(keysym_usage('/' as u32), Some((56, false)));
         assert_eq!(keysym_usage(0xff0d), Some((40, false)));
+        assert_eq!(keysym_usage('\n' as u32), Some((40, false)));
+        assert_eq!(keysym_usage(0xff09), Some((43, false)));
         assert_eq!(keysym_usage(0xffbe), Some((58, false)));
         assert_eq!(keysym_usage(0xffc9), Some((69, false)));
         assert_eq!(keysym_usage(0xffb1), Some((89, false)));
@@ -534,6 +558,66 @@ mod tests {
         assert_eq!(r, vec![(0, 0, 32, 16), (32, 16, 8, 4)]);
         let all = rectangles(3, 2, 40, 20, &[false; 6], true);
         assert_eq!(all, vec![(0, 0, 40, 20)]);
+    }
+
+    /// A change of picture size: the client gets a DesktopSize message, then the whole new picture.
+    #[test]
+    fn a_size_change_is_sent_as_desktop_size() {
+        use std::io::{Read, Write};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let shared = Arc::new(Shared::new(32, 16));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let s2 = shared.clone();
+        thread::spawn(move || accept_one(listener, s2, tx, (32, 16)));
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut v = [0u8; 12];
+        c.read_exact(&mut v).unwrap();
+        c.write_all(b"RFB 003.008\n").unwrap();
+        let mut sec = [0u8; 2];
+        c.read_exact(&mut sec).unwrap();
+        c.write_all(&[1]).unwrap();
+        let mut ok = [0u8; 4];
+        c.read_exact(&mut ok).unwrap();
+        c.write_all(&[1]).unwrap();
+        let mut init = [0u8; 24];
+        c.read_exact(&mut init).unwrap();
+        let name_len = u32::from_be_bytes([init[20], init[21], init[22], init[23]]) as usize;
+        let mut name = vec![0u8; name_len];
+        c.read_exact(&mut name).unwrap();
+
+        // first full update
+        c.write_all(&[3, 0, 0, 0, 0, 0, 0, 32, 0, 16]).unwrap();
+        let mut hdr = [0u8; 4];
+        c.read_exact(&mut hdr).unwrap();
+        let mut rect = [0u8; 12];
+        c.read_exact(&mut rect).unwrap();
+        let mut px = vec![0u8; 32 * 16 * 4];
+        c.read_exact(&mut px).unwrap();
+
+        // the picture becomes 64 x 32; the next request gets the DesktopSize message
+        shared.resize(64, 32);
+        c.write_all(&[3, 1, 0, 0, 0, 0, 0, 64, 0, 32]).unwrap();
+        let mut hdr = [0u8; 4];
+        c.read_exact(&mut hdr).unwrap();
+        assert_eq!(u16::from_be_bytes([hdr[2], hdr[3]]), 1);
+        let mut rect = [0u8; 12];
+        c.read_exact(&mut rect).unwrap();
+        assert_eq!(u16::from_be_bytes([rect[4], rect[5]]), 64);
+        assert_eq!(u16::from_be_bytes([rect[6], rect[7]]), 32);
+        assert_eq!(i32::from_be_bytes([rect[8], rect[9], rect[10], rect[11]]), -223);
+
+        // the client asks for the whole picture: 64 x 32 in one rectangle
+        c.write_all(&[3, 0, 0, 0, 0, 0, 0, 64, 0, 32]).unwrap();
+        let mut hdr = [0u8; 4];
+        c.read_exact(&mut hdr).unwrap();
+        let mut rect = [0u8; 12];
+        c.read_exact(&mut rect).unwrap();
+        assert_eq!(u16::from_be_bytes([rect[4], rect[5]]), 64);
+        assert_eq!(u16::from_be_bytes([rect[6], rect[7]]), 32);
+        let mut px = vec![0u8; 64 * 32 * 4];
+        c.read_exact(&mut px).unwrap();
+        drop(c);
     }
 
     /// The whole RFB exchange over loopback: handshake, a full update, an

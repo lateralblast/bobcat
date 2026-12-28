@@ -1,5 +1,5 @@
 // bobcat-cli - iDRAC management command line tool
-// Version: 2.1.0
+// Version: 2.1.1
 // License: CC BY-NC-SA 4.0 (see LICENSE.md)
 
 use std::io::{Read, Write};

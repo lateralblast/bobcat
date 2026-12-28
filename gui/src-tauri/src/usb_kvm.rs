@@ -95,6 +95,8 @@ pub struct Picture {
     pub requested: Option<bool>,
     /// Set when the session ends or the client goes away.
     pub stop: bool,
+    /// Counts picture size changes; the RFB writer tells the client when it moves.
+    pub generation: u64,
 }
 
 /// Shared state between the USB thread, the RFB reader and writer.
@@ -113,9 +115,21 @@ impl Shared {
                 dirty: vec![true; cols * rows],
                 requested: None,
                 stop: false,
+                generation: 0,
             }),
             cond: Condvar::new(),
         }
+    }
+
+    /// Starts a new picture of the given size (the server changed its mode).
+    pub fn resize(&self, width: usize, height: usize) {
+        let mut g = self.inner.lock().unwrap();
+        g.decoder = Decoder::new(width, height);
+        let (cols, rows) = g.decoder.grid();
+        g.dirty = vec![true; cols * rows];
+        g.generation += 1;
+        drop(g);
+        self.cond.notify_all();
     }
 
     pub fn stop(&self) {
@@ -249,7 +263,10 @@ impl Session {
 
     /// Reads the next piece of the video endpoint. Returns an empty vector on timeout.
     pub fn read_video(&mut self, timeout: Duration) -> Result<Vec<u8>> {
-        let mut buf = vec![0u8; 16384];
+        // Reads of 16 KB or less lost tiles (8 s capture: 512 skipped words at 16 KB, 258 at 4 KB,
+        // none at 64 KB), so 64 KB is the default; BOBCAT_KVM_READ overrides it for experiments.
+        let size: usize = std::env::var("BOBCAT_KVM_READ").ok().and_then(|v| v.parse().ok()).unwrap_or(65536);
+        let mut buf = vec![0u8; size];
         match self.handle.read_bulk(EP_VIDEO_IN, &mut buf, timeout) {
             Ok(n) => {
                 buf.truncate(n);
@@ -276,6 +293,11 @@ impl Session {
                 .map_err(|e| usb_err("heartbeat", e))?;
         }
         Ok(())
+    }
+
+    /// Asks the adapter for a status message (it arrives on the status endpoint).
+    pub fn request_status(&self) -> Result<()> {
+        self.command(b"s")
     }
 
     /// Sends a key press or release: `usage` is a USB HID keyboard usage, `all_up`
@@ -469,15 +491,52 @@ fn open_with_retry() -> Result<Session> {
 /// decodes the video into the shared picture until the client goes away.
 fn pump(mut s: Session, shared: &Shared, rx: Receiver<Input>) {
     let mut chunks = 0u64;
+    let mut last_log = Instant::now();
+    let mut next_status = Instant::now();
+    // BOBCAT_KVM_STATUS_POLL=1 asks for a status message every second (experiment: it may disturb the stream)
+    let poll_status = std::env::var("BOBCAT_KVM_STATUS_POLL").as_deref() == Ok("1");
+    // a new size is taken only when the adapter reports it twice in a row (a mode change passes through odd readings)
+    let mut pending_size: Option<(u16, u16)> = None;
     loop {
         if shared.stopped() {
             break;
         }
+        if Instant::now() >= next_status {
+            next_status = Instant::now() + Duration::from_secs(1);
+            // the status read during the last second is checked here, once per reading
+            let st = s.status.clone();
+            let (w, h) = {
+                let g = shared.inner.lock().unwrap();
+                (g.decoder.width(), g.decoder.height())
+            };
+            let reported = (st.width, st.height);
+            let differs = usize::from(reported.0) != w || usize::from(reported.1) != h;
+            let usable = st.no_video == 0 && reported.0 > 0 && reported.1 > 0;
+            if usable && differs {
+                if pending_size == Some(reported) {
+                    debug(&format!("picture size {}x{} -> {}x{}", w, h, reported.0, reported.1));
+                    shared.resize(usize::from(reported.0), usize::from(reported.1));
+                    pending_size = None;
+                } else {
+                    pending_size = Some(reported);
+                }
+            } else {
+                pending_size = None;
+            }
+            if poll_status {
+                if let Err(e) = s.request_status() {
+                    eprintln!("[bobcat] usb kvm: {e}");
+                    break;
+                }
+            }
+        }
         while let Ok(input) = rx.try_recv() {
+            let t0 = Instant::now();
             let r = match input {
                 Input::Key { usage, down, all_up } => s.send_key(usage, down, all_up),
                 Input::Mouse { buttons, x, y, dz } => s.send_mouse(buttons, x, y, dz),
             };
+            debug(&format!("input took {} ms", t0.elapsed().as_millis()));
             if let Err(e) = r {
                 eprintln!("[bobcat] usb kvm input: {e}");
             }
@@ -488,11 +547,12 @@ fn pump(mut s: Session, shared: &Shared, rx: Receiver<Input>) {
                 let (cols, _) = g.decoder.grid();
                 let touched = g.decoder.push(&chunk);
                 chunks += 1;
-                if chunks % 200 == 1 {
+                if chunks % 50 == 1 {
                     debug(&format!(
-                        "video chunks {chunks}, last {} bytes, tiles touched {}, skipped words {}, resyncs {}",
-                        chunk.len(), touched.len(), g.decoder.skipped_words(), g.decoder.resyncs()
+                        "video chunks {chunks}, last {} bytes, tiles touched {}, skipped words {}, resyncs {}, {:.0} ms since the last 50",
+                        chunk.len(), touched.len(), g.decoder.skipped_words(), g.decoder.resyncs(), last_log.elapsed().as_millis()
                     ));
+                    last_log = Instant::now();
                 }
                 for (c, r) in touched {
                     g.dirty[r * cols + c] = true;
@@ -531,6 +591,7 @@ mod bridge_tests {
     impl Rfb {
         fn connect(port: u16) -> Rfb {
             let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut v = [0u8; 12];
             c.read_exact(&mut v).unwrap();
             c.write_all(b"RFB 003.008\n").unwrap();
@@ -550,8 +611,9 @@ mod bridge_tests {
             Rfb { c, w, h, fb: vec![0; w * h * 4] }
         }
 
-        /// Asks for an update and applies it to the local picture.
-        fn update(&mut self, incremental: bool) {
+        /// Asks for an update and applies it to the local picture. Returns false when the
+        /// server sent nothing (an incremental request waits for a change).
+        fn update(&mut self, incremental: bool) -> bool {
             let w = self.w as u16;
             let h = self.h as u16;
             let mut req = vec![3, u8::from(incremental), 0, 0, 0, 0];
@@ -559,7 +621,9 @@ mod bridge_tests {
             req.extend_from_slice(&h.to_be_bytes());
             self.c.write_all(&req).unwrap();
             let mut hdr = [0u8; 4];
-            self.c.read_exact(&mut hdr).unwrap();
+            if self.c.read_exact(&mut hdr).is_err() {
+                return false;
+            }
             let n = u16::from_be_bytes([hdr[2], hdr[3]]);
             for _ in 0..n {
                 let mut r = [0u8; 12];
@@ -575,6 +639,7 @@ mod bridge_tests {
                     self.fb[dst..dst + rw * 4].copy_from_slice(&px[row * rw * 4..(row + 1) * rw * 4]);
                 }
             }
+            true
         }
 
         fn key(&mut self, keysym: u32) {
@@ -624,6 +689,12 @@ mod bridge_tests {
             std::thread::sleep(Duration::from_millis(150));
         }
         std::thread::sleep(Duration::from_millis(800));
+        if std::env::var("BOBCAT_KVM_ENTER").is_ok() {
+            c.key(0xff0d); // Return
+            // BOBCAT_KVM_WAIT_SECS (default 1.5): time for the adapter to show the change
+            let wait: f64 = std::env::var("BOBCAT_KVM_WAIT_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5);
+            std::thread::sleep(Duration::from_secs_f64(wait));
+        }
         // BOBCAT_KVM_BACKSPACES (default 1) Backspaces after the text, to clear what was typed
         let backspaces: usize = std::env::var("BOBCAT_KVM_BACKSPACES").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
         for _ in 0..backspaces {
@@ -638,9 +709,68 @@ mod bridge_tests {
         }
         std::thread::sleep(Duration::from_millis(1500));
         for _ in 0..3 {
-            c.update(true);
+            if !c.update(true) {
+                eprintln!("no update after the last keys (the screen did not change)");
+                break;
+            }
         }
         c.save(&after);
         eprintln!("typed {text:?} and a BackSpace");
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    /// Watches the adapter's status messages for BOBCAT_KVM_SECS (default 15) and prints
+    /// each change. Needs the adapter free (no GUI running).
+    /// Run with `cargo test --lib usb_kvm::status_tests -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn watch_status() {
+        let secs: u64 = std::env::var("BOBCAT_KVM_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
+        let mut s = Session::open().expect("open");
+        eprintln!("start: {:?}", s.status);
+        let end = Instant::now() + Duration::from_secs(secs);
+        let mut count = 0u64;
+        let mut last = s.status.clone();
+        while Instant::now() < end {
+            let _ = s.read_video(Duration::from_millis(50));
+            s.service().expect("service");
+            count += 1;
+            if s.status != last {
+                eprintln!("change after {} polls: {:?}", count, s.status);
+                last = s.status.clone();
+            }
+        }
+        eprintln!("done, final: {:?}", s.status);
+    }
+}
+
+#[cfg(test)]
+mod raw_status_tests {
+    use super::*;
+
+    /// Prints the raw status fields (ticks, words, fps, pixPerClk) a few times.
+    /// Run with `cargo test --lib usb_kvm::raw_status_tests -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn print_raw_status() {
+        let mut s = Session::open().expect("open");
+        for _ in 0..4 {
+            s.request_status().unwrap();
+            for msg in s.read_replies(Duration::from_millis(400)).unwrap() {
+                if msg.first() == Some(&b'S') && msg.len() >= 36 {
+                    let p = &msg[1..];
+                    eprintln!(
+                        "fpga {} pow {} kbd {} km {} leds {} novideo {} w {} h {} hz {} pixPerClk {} savedPos {} ticks {} words {} fps {} misc {:?}",
+                        p[0], p[1], p[2], p[3], p[4], p[5],
+                        u16::from_be_bytes([p[6], p[7]]), u16::from_be_bytes([p[8], p[9]]), p[10], p[11], p[12],
+                        u16::from_be_bytes([p[13], p[14]]), u32::from_be_bytes([p[15], p[16], p[17], p[18]]), p[19], &p[20..35]
+                    );
+                }
+            }
+        }
     }
 }

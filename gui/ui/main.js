@@ -427,10 +427,80 @@ async function copyTerm() {
   term.focus();
 }
 
+// Reads the text of the USB KVM picture from its 8x16 cell grid (glyph cells at x = 4 + 8*col,
+// y = 1 + 16*row, see usb_font.js), so no OCR is needed. Returns null when too much of the
+// selection does not match a known glyph (a graphical screen): the caller then uses OCR.
+function popcount16(v) { let n = 0; for (; v; v &= v - 1) n++; return n; }
+function cellRows(data) {
+  let lo = 255, hi = 0; const lum = new Array(128);
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    const v = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+    lum[p] = v; if (v < lo) lo = v; if (v > hi) hi = v;
+  }
+  if (hi < 100 || hi - lo < 40) return null; // blank cell: dark, or no contrast (text is bright)
+  const t = (lo + hi) / 2, rows = [];
+  for (let r = 0; r < 16; r++) {
+    let b = 0;
+    for (let c = 0; c < 8; c++) if (lum[r * 8 + c] > t) b |= 1 << (7 - c);
+    rows.push(b);
+  }
+  return rows;
+}
+function matchGlyph(rows) {
+  // Ink pixels: the smallest glyphs have 3-4 (` , - .), so a few stray pixels (1-4) are not text;
+  // a cell with 5 or fewer ink pixels must match exactly (else it is blank), anything bigger may differ in up to 6.
+  let ink = 0;
+  for (const v of rows) ink += popcount16(v);
+  if (ink < 3) return ' ';
+  let best = '?', bestD = 99;
+  for (const [ch, g] of Object.entries(USB_FONT)) {
+    let d = 0;
+    for (let r = 0; r < 16 && d < bestD; r++) d += popcount16(rows[r] ^ g[r]);
+    if (d < bestD) { bestD = d; best = ch; }
+  }
+  if (ink <= 5) return bestD === 0 ? best : ' '; // a small stray mark, not a glyph
+  return bestD <= 6 ? best : '?';
+}
+function readUsbText(x, y, w, h) {
+  const x1 = x + w, y1 = y + h;
+  const lines = [];
+  let unknown = 0, known = 0;
+  for (let r = 0; 1 + r * 16 + 16 <= fb.height; r++) {
+    const cy = 9 + r * 16; // cell centre
+    if (cy < y || cy >= y1) { continue; }
+    let line = '';
+    for (let c = 0; 4 + c * 8 + 8 <= fb.width; c++) {
+      const cx = 8 + c * 8;
+      if (cx < x || cx >= x1) continue;
+      const rows = cellRows(fbctx.getImageData(4 + c * 8, 1 + r * 16, 8, 16).data);
+      if (!rows) { line += ' '; continue; }
+      const ch = matchGlyph(rows);
+      if (ch === '?') unknown++; else known++;
+      line += ch;
+    }
+    lines.push(line.replace(/\s+$/, ''));
+  }
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  if (!lines.length || unknown > known * 0.3 + 2) return null;
+  return lines.join('\n');
+}
+
 async function copyRegion(a, b) {
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
   const w = Math.abs(a.x - b.x), h = Math.abs(a.y - b.y);
   if (w < 4 || h < 4) return;
+  if ($('proto').value === 'usb') {
+    const text = readUsbText(x, y, w, h);
+    if (text !== null) {
+      try {
+        await invoke('set_clipboard', { text });
+        $('status').textContent = `copied ${text.length} characters: ${text.slice(0, 60).replace(/\n/g, ' ')}`;
+      } catch (err) {
+        $('status').textContent = `copy failed: ${err}`;
+      }
+      return;
+    }
+  }
   const S = 3; // upscale for OCR accuracy
   const t = document.createElement('canvas');
   t.width = w * S; t.height = h * S;
@@ -458,6 +528,7 @@ cv.addEventListener('mousedown', (e) => {
   if (!copyMode) return;
   selStart = pos(e);
   selStart.cx = e.clientX; selStart.cy = e.clientY;
+  $('status').textContent = `selecting from ${selStart.x},${selStart.y}: drag over the text, then let go`;
 });
 window.addEventListener('mousemove', (e) => {
   if (!copyMode || !selStart) return;
@@ -472,7 +543,13 @@ window.addEventListener('mouseup', (e) => {
   const a = selStart;
   selStart = null;
   sel.style.display = 'none';
-  copyRegion(a, pos(e));
+  const b = pos(e);
+  if (Math.abs(a.x - b.x) < 4 || Math.abs(a.y - b.y) < 4) {
+    $('status').textContent = `selection too small (${Math.abs(a.x - b.x)} x ${Math.abs(a.y - b.y)} px): drag at least 4 px each way`;
+    setCopyMode(false);
+    return;
+  }
+  copyRegion(a, b);
   setCopyMode(false);
 });
 window.addEventListener('keydown', (e) => { if (copyMode && e.key === 'Escape') setCopyMode(false); });

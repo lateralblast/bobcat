@@ -21,7 +21,7 @@
   #status { opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #version { margin-left: auto; flex: none; padding-left: 12px; opacity: .6; white-space: nowrap; }
   #wrap { box-sizing: border-box; flex: 1; background: #000; min-height: 0; overflow: auto; }
-  #sel { position: fixed; border: 1px dashed #6cf; background: rgba(100,200,255,.15); pointer-events: none; display: none; }
+  #sel { position: fixed; z-index: 50; border: 1px dashed #6cf; background: rgba(100,200,255,.15); pointer-events: none; display: none; }
   #osk { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); width: max-content;
          background: #2a2a38; border: 1px solid #555; border-radius: 8px; padding: 8px; z-index: 10;
          box-shadow: 0 4px 20px rgba(0,0,0,.6); user-select: none; }
@@ -186,6 +186,7 @@ bobcat can download Azul Zulu 8 (the Intel build, about 100 MB; it runs under Ro
   <button id="jrecancel">Cancel</button></div></div>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>
+<script src="usb_font.js"></script>
 <script src="main.js"></script>
 <script src="keyboard.js"></script>
 </body>
