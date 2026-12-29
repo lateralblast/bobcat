@@ -2,6 +2,10 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.1.9] - 2026-12-29
+### Changed
+- README: the disk image screenshot (`docs/img/installer-dmg.png`) shows the current app icon; it had the old one.
+
 ## [2.1.8] - 2026-12-29
 ### Fixed
 - `build.sh --target mac --arch universal` failed building the x86_64 half: Homebrew's `rustc`/`cargo` came first on the PATH and have no x86_64 standard library, while rustup's do. Mac builds now put `~/.cargo/bin` first on the PATH.
