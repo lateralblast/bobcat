@@ -1,5 +1,5 @@
 // bobcat-cli - iDRAC management command line tool
-// Version: 2.1.3
+// Version: 2.1.5
 // License: CC BY-NC-SA 4.0 (see LICENSE.md)
 
 use std::io::{Read, Write};
@@ -206,6 +206,17 @@ impl SslEbl {
     }
 }
 
+/// Serial parity (--console serial)
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Parity {
+    /// no parity bit
+    None,
+    /// even parity
+    Even,
+    /// odd parity
+    Odd,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Console {
     /// Serial over LAN via ipmitool (escape: ~.)
@@ -243,9 +254,21 @@ struct Args {
     #[arg(long, value_name = "DEVICE")]
     serial_port: Option<String>,
 
-    /// With --console serial: the speed (9600, 19200, 38400, 57600 or 115200), 8N1 with no flow control
+    /// With --console serial: the speed (9600, 19200, 38400, 57600 or 115200)
     #[arg(long, default_value_t = 9600)]
     baud: u32,
+
+    /// With --console serial: data bits (5 to 8)
+    #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u8).range(5..=8))]
+    data_bits: u8,
+
+    /// With --console serial: parity
+    #[arg(long, value_enum, default_value = "none")]
+    parity: Parity,
+
+    /// With --console serial: stop bits (1 or 2); no flow control
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=2))]
+    stop_bits: u8,
 
     /// iDRAC password, or with --amt the AMT admin password (prefer the BOBCAT_PASS environment
     /// variable or the interactive prompt: command-line arguments are visible in `ps`)
@@ -1565,7 +1588,7 @@ fn act(args: &Args, pass: &str, vncpass: &str) -> Result<(), String> {
                         }
                     }
                 };
-                serial::console(&device, args.baud)?;
+                serial::console(&device, args.baud, args.data_bits, args.parity, args.stop_bits)?;
             }
             #[cfg(not(unix))]
             return Err(CONSOLE_NOT_ON_WINDOWS.into());

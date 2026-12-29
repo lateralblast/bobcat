@@ -2,6 +2,14 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.1.5] - 2026-12-29
+### Changed
+- Serial console: the app's Data, Parity and Stop boxes are one **Parameters** box (8N1 by default; type data bits, parity N/E/O and stop bits, e.g. 7E2). It takes the place of the Host box, which was still shown for Serial (a page ordering bug, fixed).
+
+## [2.1.4] - 2026-12-29
+### Added
+- Serial console: data bits, parity and stop bits. The command line takes `--data-bits` (5 to 8), `--parity none|even|odd` and `--stop-bits` (1 or 2); the app has Data, Parity and Stop boxes next to the speed. The defaults are 8N1, as before. Flow control stays off.
+
 ## [2.1.3] - 2026-12-29
 ### Added
 - Serial console on a USB serial adaptor: the app's **Serial** protocol (device box with the adaptors found, Speed list 9600 to 115200; the page shows it as a text console) and `bobcat-cli --console serial [--serial-port DEVICE] [--baud N]`. Raw 8N1 with no flow control (`src/serial.rs`, `gui/src-tauri/src/serial.rs`; the two copies share no code). Ctrl+\\ disconnects in the command line. Not on Windows. Built and checked on macOS with an FTDI FT232R (`/dev/cu.usbserial-FTB6SPL3`): the port opens at 9600 8N1; confirmed by the user in the CLI and the app against a console.

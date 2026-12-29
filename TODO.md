@@ -115,6 +115,7 @@ Status: [ ] open, [~] in progress, [x] done
 - [x] (2026-12-28) Pointer in the GUI works (user-confirmed: mouse works with the USB KVM protocol).
 - [ ] Wheel direction in the GUI not confirmed (dz -1 up, as the vendor sends it).
 - [ ] USB KVM: resolution changes are followed (status polled once a second, new size after two equal readings, DesktopSize to the canvas). Written, not yet tried on a real mode change; check the status polling does not disturb the picture.
+- [ ] Serial console: data bits, parity and stop bits (2.1.4) are written but not yet checked on the device (the FTDI was unplugged when they were added).
 - [x] (2026-12-29) Serial console (`--console serial`, app protocol "Serial"): confirmed by the user in the CLI and the app with the FTDI FT232R at 9600 8N1.
 - [x] (2026-12-28) USB KVM: a command-line option: `bobcat-cli --console usb` (screen as text, typed keys; `src/usb_kvm.rs`). Still open: check the GUI session with `BOBCAT_DEBUG=1` on a real run; the mouse is not in the command line.
 - [ ] Version bump, CHANGELOG and README entry once the user-visible protocol works.

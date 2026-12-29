@@ -114,7 +114,9 @@ $('go').onclick = () => {
     ensureTerm();
     term.reset();
     fit.fit();
-    invoke('connect_serial', { device: $('serialdev').value.trim(), baud: Number($('serialbaud').value) });
+    const framing = parseSerialParams($('serialparams').value);
+    if (!framing) { $('status').textContent = 'Parameters must look like 8N1: data bits 5 to 8, parity N, E or O, stop bits 1 or 2'; term.focus(); return; }
+    invoke('connect_serial', { device: $('serialdev').value.trim(), baud: Number($('serialbaud').value), ...framing });
     term.focus();
   } else {
     ensureTerm();
@@ -664,6 +666,15 @@ listen('term-data', (e) => {
 });
 
 let prevProto = null;
+// Serial parameters as written in the page: 8N1 (data bits, parity N/E/O, stop bits). Returns the values for the
+// backend, or null when the text does not match.
+function parseSerialParams(text) {
+  const m = /^\s*([5-8])\s*([NEOneo])\s*([12])\s*$/.exec(text);
+  if (!m) return null;
+  const parity = { n: 'none', e: 'even', o: 'odd' }[m[2].toLowerCase()];
+  return { data: Number(m[1]), parity, stop: Number(m[3]) };
+}
+
 // the USB serial adaptors that are plugged in: offered in the device box (the first one is filled in when it is empty)
 function listSerialPorts() {
   invoke('serial_ports').then((ports) => {
@@ -687,7 +698,7 @@ function setProto() {
   hide('.serial-only', proto !== 'serial');   // the serial device and speed
   hide('.no-serial', proto === 'serial');     // no host, password or keychain for a serial port
   if (proto === 'serial') listSerialPorts();
-  hide('.no-usb', proto === 'usb');             // the adapter is on this computer: no host
+  hide('.no-usb', proto === 'usb' || proto === 'serial'); // the adapter is on this computer: no host (and no host for a serial port)             // the adapter is on this computer: no host
   hide('.no-html5', kind === 'html5');          // paste / copy / keyboard / text size are for the console views
   hide('.layout-sel', kind === 'java' || kind === 'text'); // the keyboard layout pasting follows
   document.querySelectorAll('#zoom .java-only').forEach((o) => { o.hidden = o.disabled = kind !== 'java' && (kind !== 'vnc' || proto === 'rdp'); }); // Stretch: the iLO Java console and the canvas protocols (not RDP, which resizes the desktop)

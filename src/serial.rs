@@ -27,8 +27,9 @@ pub fn candidates() -> Vec<String> {
     out
 }
 
-/// Opens the device at `baud`, 8N1, raw, without flow control. Returns the open file.
-pub fn open(path: &str, baud: u32) -> Result<File, String> {
+/// Opens the device at `baud` (raw, no flow control) with `data` bits (5 to 8), `parity` and
+/// `stop` bits (1 or 2). Returns the open file.
+pub fn open(path: &str, baud: u32, data: u8, parity: crate::Parity, stop: u8) -> Result<File, String> {
     let speed = match baud {
         9600 => libc::B9600,
         19200 => libc::B19200,
@@ -58,7 +59,7 @@ pub fn open(path: &str, baud: u32) -> Result<File, String> {
         t.c_oflag &= !libc::OPOST;
         t.c_lflag &= !(libc::ECHO | libc::ECHONL | libc::ICANON | libc::ISIG | libc::IEXTEN);
         t.c_cflag &= !(libc::CSIZE | libc::PARENB | libc::PARODD | libc::CSTOPB | libc::CRTSCTS);
-        t.c_cflag |= libc::CS8 | libc::CREAD | libc::CLOCAL;
+        t.c_cflag |= frame_flags(data, parity, stop) | libc::CREAD | libc::CLOCAL;
         libc::cfsetispeed(&mut t, speed);
         libc::cfsetospeed(&mut t, speed);
         t.c_cc[libc::VMIN] = 1;
@@ -68,6 +69,30 @@ pub fn open(path: &str, baud: u32) -> Result<File, String> {
         }
     }
     Ok(file)
+}
+
+fn parity_letter(p: crate::Parity) -> char {
+    match p {
+        crate::Parity::None => 'N',
+        crate::Parity::Even => 'E',
+        crate::Parity::Odd => 'O',
+    }
+}
+
+/// The termios flags for the data bits, parity and stop bits.
+fn frame_flags(data: u8, parity: crate::Parity, stop: u8) -> libc::tcflag_t {
+    let size = match data {
+        5 => libc::CS5,
+        6 => libc::CS6,
+        7 => libc::CS7,
+        _ => libc::CS8,
+    };
+    let par = match parity {
+        crate::Parity::None => 0,
+        crate::Parity::Even => libc::PARENB,
+        crate::Parity::Odd => libc::PARENB | libc::PARODD,
+    };
+    size | par | if stop == 2 { libc::CSTOPB } else { 0 }
 }
 
 /// Waits up to `timeout` for the device to have data and reads it. Returns the number of bytes
@@ -101,11 +126,11 @@ pub fn write_all(file: &mut File, mut bytes: &[u8]) -> Result<(), String> {
 
 /// `--console serial`: the device's bytes go to the terminal and the terminal's keys go to the
 /// device, until Ctrl+\ (or SIGTERM/SIGINT).
-pub fn console(path: &str, baud: u32) -> Result<(), String> {
+pub fn console(path: &str, baud: u32, data: u8, parity: crate::Parity, stop: u8) -> Result<(), String> {
     crate::install_signal_handlers();
-    let mut dev = open(path, baud)?;
+    let mut dev = open(path, baud, data, parity, stop)?;
     let raw = crate::RawMode::enter()?;
-    eprintln!("Connected to {path} at {baud} 8N1. Ctrl+\\ disconnects.");
+    eprintln!("Connected to {path} at {baud} {}{}{}. Ctrl+\\ disconnects.", data, parity_letter(parity), stop);
     let mut out = std::io::stdout();
     let mut buf = [0u8; 4096];
     let result = loop {

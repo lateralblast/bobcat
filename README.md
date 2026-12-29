@@ -2,7 +2,7 @@
 
 # Bobcat
 
-Version: 2.1.3
+Version: 2.1.5
 
 **B**MC **O**ut-of-band **B**rowser, **C**onsole **A**ccess **T**ool: a command line tool and a desktop app for
 reaching the consoles of remote machines: Dell iDRAC, HP iLO 4 and Intel AMT (vPro) management controllers, and also a
@@ -135,7 +135,7 @@ With TLS enabled on the device (web services 16993, redirection 16995) bobcat us
 | `--console ssh` | The server's serial console through the iDRAC's SSH shell (`console com2`). Leave with `~.` at the start of a line, or `Ctrl+\`. |
 | `--console sol` | The serial console over IPMI Serial over LAN via `ipmitool`. Leave with `~.`. |
 | `--console vnc` | The graphical VNC console **as text**, with keyboard input. |
-| `--console serial` | A console on a USB serial adaptor, **as text**, with keyboard input (Ctrl+\\ disconnects). `--serial-port DEVICE` (`/dev/cu.usbserial-…`; found by itself when one adaptor is plugged in) and `--baud` (9600 by default; 19200 to 115200). Raw 8N1, no flow control, no `--ip` or login. Linux needs the user in the `dialout` group. Not on Windows. |
+| `--console serial` | A console on a USB serial adaptor, **as text**, with keyboard input (Ctrl+\\ disconnects). `--serial-port DEVICE` (`/dev/cu.usbserial-…`; found by itself when one adaptor is plugged in), `--baud` (9600 by default; 19200 to 115200), `--data-bits` (5 to 8, 8 by default), `--parity none\|even\|odd` (none by default) and `--stop-bits` (1 or 2, 1 by default); no flow control. No `--ip` or login. Linux needs the user in the `dialout` group. Not on Windows. |
 | `--console usb` | The screen of an Analog VGA+KM to USB adaptor plugged into this computer, **as text**, with keyboard input (Ctrl+\\ disconnects). No `--ip` or login; quit the vendor's app first. Needs libusb (Homebrew, or `libusb-1.0-0-dev` on Linux). Not on Windows. |
 
 The server has to send its console to serial for `ssh` and `sol` (see `--enable sol`).
@@ -216,7 +216,7 @@ and password; SSH and SOL show a terminal.
 
 ### Serial console (USB serial adaptor)
 
-A console's serial port on a USB serial adaptor (the FTDI FT232R is the one tested with: `/dev/cu.usbserial-*` on macOS, `/dev/ttyUSB*` on Linux). Choose **Serial** in the app, or run `bobcat-cli --console serial`. The device is found by itself when one adaptor is plugged in; the speed is 9600 by default (19200 to 115200 in the app's Speed list and with `--baud`). The line is 8 data bits, no parity, one stop bit and no flow control, and the keyboard goes to the console as typed. No host, login or password is used.
+A console's serial port on a USB serial adaptor (the FTDI FT232R is the one tested with: `/dev/cu.usbserial-*` on macOS, `/dev/ttyUSB*` on Linux). Choose **Serial** in the app, or run `bobcat-cli --console serial`. The device is found by itself when one adaptor is plugged in; the speed is 9600 by default (19200 to 115200 in the app's Speed list and with `--baud`). The line is 8 data bits, no parity, one stop bit and no flow control by default; the app's Parameters box (8N1 by default; type e.g. 7E2 for 7 data bits, even parity, 2 stop bits) and the command-line options change those, and the keyboard goes to the console as typed. No host, login or password is used.
 
 Quit any other program that has the port open first (the port is not exclusive, but two programs typing into one console get in each other's way).
 
