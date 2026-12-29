@@ -2,6 +2,10 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.1.8] - 2026-12-29
+### Fixed
+- `build.sh --target mac --arch universal` failed building the x86_64 half: Homebrew's `rustc`/`cargo` came first on the PATH and have no x86_64 standard library, while rustup's do. Mac builds now put `~/.cargo/bin` first on the PATH.
+
 ## [2.1.7] - 2026-12-29
 ### Added
 - macOS: the command-line binary (`bobcat-cli-<version>-mac`) is signed with the Developer ID Application certificate (hardened runtime) and notarized with the disk image, as `build.sh --target mac` does for the app (`--nonotarize` skips both). The notary submission is shared with the disk image's. A bare binary cannot be stapled, so Gatekeeper checks online the first time it runs.

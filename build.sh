@@ -318,6 +318,8 @@ build_target() {
 
   triple_args=()
   if [ "$target" = mac ] || [ "$target" = macos ]; then
+    # rustup's toolchain first: it is the one `rustup target add` changes (Homebrew's rustc has no x86_64 standard library)
+    if [ -x "$HOME/.cargo/bin/cargo" ]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
     case "${arch:-native}" in
       native) ;;
       arm64) triple_args=(--target aarch64-apple-darwin) ;;
