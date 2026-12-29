@@ -1,6 +1,6 @@
-![Bobcat](bobcat.png)
+<img src="bobcat.png" alt="bobcat" width="110" align="right">
 
-# Bobcat
+# bobcat
 
 Version: 2.1.9
 
