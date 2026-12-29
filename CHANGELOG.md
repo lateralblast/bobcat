@@ -2,6 +2,10 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.1.3] - 2026-12-29
+### Added
+- Serial console on a USB serial adaptor: the app's **Serial** protocol (device box with the adaptors found, Speed list 9600 to 115200; the page shows it as a text console) and `bobcat-cli --console serial [--serial-port DEVICE] [--baud N]`. Raw 8N1 with no flow control (`src/serial.rs`, `gui/src-tauri/src/serial.rs`; the two copies share no code). Ctrl+\\ disconnects in the command line. Not on Windows. Built and checked on macOS with an FTDI FT232R (`/dev/cu.usbserial-FTB6SPL3`): the port opens at 9600 8N1; confirmed by the user in the CLI and the app against a console.
+
 ## [2.1.2] - 2026-12-28
 ### Added
 - CLI: `bobcat-cli --console usb` shows the adaptor's screen as text and sends typed keys (Ctrl+\\ disconnects); no `--ip` or login is needed for it, so `--ip` and `--user` are now required only when `--console` is not `usb` (checked in `go()`). The decoder, the session and the glyph table are copies of the desktop app's (`src/usb_kvm.rs`, `src/usb_kvm_codec.rs`, `src/usb_font.rs`); `rusb` is a Unix-only dependency of the CLI, so the Windows CLI build does not need libusb. Tested on macOS against the R730: the picture as text, and `echo hi` typed and run.

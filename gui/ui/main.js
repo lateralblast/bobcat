@@ -109,6 +109,13 @@ $('go').onclick = () => {
     invoke('connect_rdp', { ip: $('ip').value, port: Number($('port').value), user: $('user').value, pass: $('pass').value, remember, width: want.w, height: want.h });
   } else if (proto === 'vnc') {
     invoke('connect', { ip: $('ip').value, port: Number($('port').value), tls: $('tls').checked, pass: $('pass').value, remember });
+  } else if (proto === 'serial') {
+    // the serial port: the device and speed from the toolbar; the keyboard goes to the device
+    ensureTerm();
+    term.reset();
+    fit.fit();
+    invoke('connect_serial', { device: $('serialdev').value.trim(), baud: Number($('serialbaud').value) });
+    term.focus();
   } else {
     ensureTerm();
     term.reset();
@@ -657,6 +664,16 @@ listen('term-data', (e) => {
 });
 
 let prevProto = null;
+// the USB serial adaptors that are plugged in: offered in the device box (the first one is filled in when it is empty)
+function listSerialPorts() {
+  invoke('serial_ports').then((ports) => {
+    const list = $('serialports');
+    list.innerHTML = '';
+    for (const p of ports) { const o = document.createElement('option'); o.value = p; list.appendChild(o); }
+    if (!$('serialdev').value.trim() && ports.length) $('serialdev').value = ports[0];
+  }).catch(() => {});
+}
+
 // show only the controls that apply to the chosen protocol
 function setProto() {
   const proto = $('proto').value;
@@ -666,7 +683,10 @@ function setProto() {
   hide('.amt-only', proto !== 'amt' && proto !== 'amtsol'); // virtual media (IDE-R) of an AMT machine
   hide('.vnc-net', proto !== 'vnc' && proto !== 'ard' && proto !== 'rdp'); // port (and TLS) of a VNC server: the iDRAC's, a Mac's, or Windows' RDP port
   hide('.vnc-tls', proto !== 'vnc');           // TLS is only for the iDRAC's VNC server
-  hide('.login-only', proto === 'vnc' || proto === 'usb');          // iDRAC user name: SSH, SOL and HTML5 log in
+  hide('.login-only', proto === 'vnc' || proto === 'usb' || proto === 'serial'); // iDRAC user name: SSH, SOL and HTML5 log in
+  hide('.serial-only', proto !== 'serial');   // the serial device and speed
+  hide('.no-serial', proto === 'serial');     // no host, password or keychain for a serial port
+  if (proto === 'serial') listSerialPorts();
   hide('.no-usb', proto === 'usb');             // the adapter is on this computer: no host
   hide('.no-html5', kind === 'html5');          // paste / copy / keyboard / text size are for the console views
   hide('.layout-sel', kind === 'java' || kind === 'text'); // the keyboard layout pasting follows
@@ -686,7 +706,7 @@ function setProto() {
   if (prevProto && prevProto !== proto && $('port').value === dflt(prevProto)) $('port').value = dflt(proto);
   prevProto = proto;
   // the Certificate button shows the TLS certificate (VNC, HTML5) or SSH host key; SOL has neither
-  $('certbtn').classList.toggle('hidden', proto === 'sol' || proto === 'java' || proto === 'ard' || proto === 'usb');
+  $('certbtn').classList.toggle('hidden', proto === 'sol' || proto === 'java' || proto === 'ard' || proto === 'usb' || proto === 'serial');
   $('certbtn').textContent = proto === 'ssh' ? 'Host key' : 'Certificate';
   if (kind === 'text') { ensureTerm(); fit.fit(); }
   reportLayout();

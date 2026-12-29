@@ -1,5 +1,5 @@
 // bobcat-cli - iDRAC management command line tool
-// Version: 2.1.2
+// Version: 2.1.3
 // License: CC BY-NC-SA 4.0 (see LICENSE.md)
 
 use std::io::{Read, Write};
@@ -14,6 +14,8 @@ mod amt_redir;
 mod keychain;
 mod screen_text;
 mod vnc_text;
+#[cfg(unix)]
+mod serial;
 #[cfg(unix)]
 mod usb_font;
 #[cfg(unix)]
@@ -214,6 +216,8 @@ enum Console {
     Vnc,
     /// The "Analog VGA+KM to USB Adapter": the server's screen as text, typed keys sent (escape: Ctrl+\; no --ip or login)
     Usb,
+    /// A serial console on a USB serial adaptor (raw 8N1 at --baud; escape: Ctrl+\; no --ip or login)
+    Serial,
 }
 
 #[derive(Parser)]
@@ -227,13 +231,21 @@ struct Args {
     #[arg(long, requires = "check")]
     install: bool,
 
-    /// IP address of the iDRAC (not needed with --console usb)
+    /// IP address of the iDRAC (not needed with --console usb or serial)
     #[arg(long, required_unless_present_any = ["check", "console"], default_value = "")]
     ip: String,
 
-    /// iDRAC username (not needed with --console usb)
+    /// iDRAC username (not needed with --console usb or serial)
     #[arg(long, required_unless_present_any = ["check", "console"], default_value = "")]
     user: String,
+
+    /// With --console serial: the serial device (default: the only USB serial adaptor found, e.g. /dev/cu.usbserial-*)
+    #[arg(long, value_name = "DEVICE")]
+    serial_port: Option<String>,
+
+    /// With --console serial: the speed (9600, 19200, 38400, 57600 or 115200), 8N1 with no flow control
+    #[arg(long, default_value_t = 9600)]
+    baud: u32,
 
     /// iDRAC password, or with --amt the AMT admin password (prefer the BOBCAT_PASS environment
     /// variable or the interactive prompt: command-line arguments are visible in `ps`)
@@ -1415,8 +1427,9 @@ fn go(args: Args) -> Result<(), String> {
         || !args.disable.is_empty()
         || !args.disconnect.is_empty()
         || matches!(args.console, Some(Console::Sol) | Some(Console::Ssh));
-    if args.console != Some(Console::Usb) && (args.ip.is_empty() || args.user.is_empty()) {
-        return Err("--ip and --user are required (--console usb needs neither)".into());
+    let needs_host = !matches!(args.console, Some(Console::Usb) | Some(Console::Serial));
+    if needs_host && (args.ip.is_empty() || args.user.is_empty()) {
+        return Err("--ip and --user are required (--console usb and serial need neither)".into());
     }
     if args.forget {
         let login = keychain::forget(&args.user, &args.ip)?;
@@ -1535,6 +1548,25 @@ fn act(args: &Args, pass: &str, vncpass: &str) -> Result<(), String> {
         Some(Console::Usb) => {
             #[cfg(unix)]
             usb_kvm::console()?;
+            #[cfg(not(unix))]
+            return Err(CONSOLE_NOT_ON_WINDOWS.into());
+        }
+        Some(Console::Serial) => {
+            #[cfg(unix)]
+            {
+                let device = match &args.serial_port {
+                    Some(p) => p.clone(),
+                    None => {
+                        let found = serial::candidates();
+                        match found.as_slice() {
+                            [one] => one.clone(),
+                            [] => return Err("no USB serial adaptor found (plug it in, or give --serial-port DEVICE)".into()),
+                            many => return Err(format!("more than one serial device: {}; choose one with --serial-port", many.join(", "))),
+                        }
+                    }
+                };
+                serial::console(&device, args.baud)?;
+            }
             #[cfg(not(unix))]
             return Err(CONSOLE_NOT_ON_WINDOWS.into());
         }

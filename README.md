@@ -2,7 +2,7 @@
 
 # Bobcat
 
-Version: 2.1.2
+Version: 2.1.3
 
 **B**MC **O**ut-of-band **B**rowser, **C**onsole **A**ccess **T**ool: a command line tool and a desktop app for
 reaching the consoles of remote machines: Dell iDRAC, HP iLO 4 and Intel AMT (vPro) management controllers, and also a
@@ -59,6 +59,7 @@ A first try: `bobcat-cli --ip <idrac> --check`, or start the app and pick a prot
 | AMT SOL | Intel AMT Serial over LAN | text console | yes | yes (`--amt --console sol`) | tested (AMT 12) |
 | ARD | a Mac's Screen Sharing / Remote Management (Apple's login, security type 30) | graphical console | yes | no | tested against two Macs |
 | RDP | Windows Remote Desktop (NLA/NTLM with a local account) | graphical console, text clipboard, desktop follows the window | yes | no | tested against Windows |
+| Serial | a console's serial port through a USB serial adaptor (for example the FTDI FT232R, `/dev/cu.usbserial-*`) | text console, raw 8N1 at 9600 (also 19200 to 115200), no flow control | yes | yes (`--console serial`) | tested on macOS with an FTDI FT232R (CLI and app) |
 | USB KVM | an "Analog VGA+KM to USB Adapter" (USB 152a:8463) plugged into this computer, with the server's VGA and keyboard/mouse | graphical console, keyboard and mouse, paste, copy of the text | yes | yes (`--console usb`, text) | tested against a Dell R730 (text console, macOS) |
 
 "Tested" means checked by the author against real hardware; the details and what is still untried are in `CHANGELOG.md`, `TODO.md` and `RESEARCH.md`. The Windows build has no console modes in the CLI.
@@ -134,6 +135,7 @@ With TLS enabled on the device (web services 16993, redirection 16995) bobcat us
 | `--console ssh` | The server's serial console through the iDRAC's SSH shell (`console com2`). Leave with `~.` at the start of a line, or `Ctrl+\`. |
 | `--console sol` | The serial console over IPMI Serial over LAN via `ipmitool`. Leave with `~.`. |
 | `--console vnc` | The graphical VNC console **as text**, with keyboard input. |
+| `--console serial` | A console on a USB serial adaptor, **as text**, with keyboard input (Ctrl+\\ disconnects). `--serial-port DEVICE` (`/dev/cu.usbserial-…`; found by itself when one adaptor is plugged in) and `--baud` (9600 by default; 19200 to 115200). Raw 8N1, no flow control, no `--ip` or login. Linux needs the user in the `dialout` group. Not on Windows. |
 | `--console usb` | The screen of an Analog VGA+KM to USB adaptor plugged into this computer, **as text**, with keyboard input (Ctrl+\\ disconnects). No `--ip` or login; quit the vendor's app first. Needs libusb (Homebrew, or `libusb-1.0-0-dev` on Linux). Not on Windows. |
 
 The server has to send its console to serial for `ssh` and `sol` (see `--enable sol`).
@@ -211,6 +213,12 @@ and password; SSH and SOL show a terminal.
   consoles); in SSH/SOL it copies the selection, or the whole visible screen.
 - **Text size:** the drop-down zooms the console; **Fit window** scales it to the window.
 - Closing the window (or Ctrl+C) hangs up SSH and SOL sessions cleanly so the iDRAC releases them.
+
+### Serial console (USB serial adaptor)
+
+A console's serial port on a USB serial adaptor (the FTDI FT232R is the one tested with: `/dev/cu.usbserial-*` on macOS, `/dev/ttyUSB*` on Linux). Choose **Serial** in the app, or run `bobcat-cli --console serial`. The device is found by itself when one adaptor is plugged in; the speed is 9600 by default (19200 to 115200 in the app's Speed list and with `--baud`). The line is 8 data bits, no parity, one stop bit and no flow control, and the keyboard goes to the console as typed. No host, login or password is used.
+
+Quit any other program that has the port open first (the port is not exclusive, but two programs typing into one console get in each other's way).
 
 ### USB KVM adaptor
 
