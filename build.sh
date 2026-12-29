@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Build Bobcat installers.
-#   ./build.sh --target mac [--arch arm64|x64|universal]
+#   ./build.sh --target mac [--arch arm64|x64|universal] [--notarize|--nonotarize]   (on a Mac: builds a .dmg)
+#                                                                 --notarize (the default) signs the app with the Developer ID
+#                                                                 Application certificate in the keychain, if there is one, and
+#                                                                 notarizes the app and the .dmg; --nonotarize signs but does not
+#                                                                 notarize. The notary credentials come from the environment, or from
+#                                                                 the file BOBCAT_NOTARY_ENV names (default ~/.config/bobcat/notary.env).
 #   ./build.sh --target linux [--package deb|rpm|appimage|all]   (comma list allowed, e.g. deb,rpm; default: the distribution's own
 #                                                                 package, deb on Debian/Ubuntu, rpm on RHEL/Fedora/Alma/Rocky/SUSE, else appimage;
 #                                                                 --target deb / --target rpm = linux with that package only)
@@ -32,13 +37,14 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --target mac|linux|deb|rpm|windows [--arch arm64|x64|universal] [--package deb|rpm|appimage|all] [--docker] [--no-cli]"
+  echo "usage: $0 --target mac|linux|deb|rpm|windows [--arch arm64|x64|universal] [--notarize|--nonotarize] [--package deb|rpm|appimage|all] [--docker] [--no-cli]"
   echo "       $0 [--target <t>] --release [--draft] [--yes] [--dry-run]"
   echo "       $0 --delete-release [<version>] [--keep-tag] [--yes] [--dry-run]"
   exit "${1:-1}"
 }
 
 target="" arch="" package="" docker=0 cli=1 delete=0 del_version="" keep_tag=0 release=0 draft=0 yes=0 dry=0
+notarize=1 notarize_set=0 notarizing=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --target) target="${2:-}"; shift 2 ;;
@@ -46,6 +52,8 @@ while [ $# -gt 0 ]; do
     --package|--format) package="${2:-}"; shift 2 ;;
     --docker) docker=1; shift ;;
     --no-cli) cli=0; shift ;;
+    --notarize) notarize=1; notarize_set=1; shift ;;
+    --nonotarize) notarize=0; notarize_set=1; shift ;;
     --release) release=1; shift ;;
     --delete-release)
       delete=1; shift
@@ -60,6 +68,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$target" ] || [ "$release" = 1 ] || [ "$delete" = 1 ] || usage
+if [ "$notarize_set" = 1 ] && [ "$target" != mac ] && [ "$target" != macos ]; then
+  echo "--notarize and --nonotarize only apply to --target mac" >&2; exit 1
+fi
 [ "$delete" = 0 ] || { [ "$release" = 0 ] && [ -z "$target" ]; } || { echo "--delete-release cannot be combined with --release or --target" >&2; exit 1; }
 
 root=$(cd "$(dirname "$0")" && pwd)
@@ -158,6 +169,111 @@ windows_docker() {
   echo "done: $dist"
 }
 
+# Developer ID signing and notarization for --target mac. The certificate is the Developer ID Application identity in the
+# keychain (or APPLE_SIGNING_IDENTITY): with one, the app is signed; with --notarize (the default) the app and the disk
+# image are notarized too. Without one, the app is built unsigned and the build says so. The notary credentials are
+# either an App Store Connect key (APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH) or an Apple ID (APPLE_ID,
+# APPLE_PASSWORD and APPLE_TEAM_ID). They come from the environment, or from the file BOBCAT_NOTARY_ENV names when none is set.
+notary_settings_file() {
+  echo "${BOBCAT_NOTARY_ENV:-$HOME/.config/bobcat/notary.env}"
+}
+
+load_notary_settings() {
+  local file
+  file=$(notary_settings_file)
+  if [ -z "${APPLE_API_KEY:-}" ] && [ -z "${APPLE_ID:-}" ] && [ -r "$file" ]; then
+    set -a; . "$file"; set +a
+  fi
+}
+
+# The Developer ID Application identity to sign with: APPLE_SIGNING_IDENTITY, else the one in the keychain. Nothing (and
+# success) if there is none; an error if there are several and none is named.
+developer_id_identity() {
+  local ids count
+  if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then echo "$APPLE_SIGNING_IDENTITY"; return 0; fi
+  ids=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p')
+  count=$(printf '%s\n' "$ids" | grep -c . || true)
+  if [ "$count" -gt 1 ]; then
+    echo "more than one Developer ID Application certificate: set APPLE_SIGNING_IDENTITY to the one to use" >&2; exit 1
+  fi
+  if [ "$count" -eq 1 ]; then echo "$ids"; fi
+  return 0
+}
+
+# Whether the notary credentials are complete (an App Store Connect key, or an Apple ID with its password and team).
+notary_ready() {
+  { [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ] && [ -r "${APPLE_API_KEY_PATH:-/nonexistent}" ]; } ||
+  { [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; }
+}
+
+# Decide how the Mac app is signed and whether it is notarized, before cargo tauri build (which signs when
+# APPLE_SIGNING_IDENTITY is set, and notarizes when the notary variables are). Sets notarizing=1 when the disk image
+# must be notarized after the build too.
+mac_signing_setup() {
+  local identity
+  load_notary_settings
+  notarizing=0
+  identity=$(developer_id_identity)
+  if [ -z "$identity" ]; then
+    echo "no Developer ID Application certificate in the keychain: the app is built unsigned and not notarized" >&2
+    unset APPLE_SIGNING_IDENTITY
+    return
+  fi
+  export APPLE_SIGNING_IDENTITY="$identity"
+  if [ "$notarize" = 0 ]; then
+    # --nonotarize: sign, but unset the notary variables so that Tauri does not notarize the app
+    unset APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+    echo "== signing with $identity; not notarizing (--nonotarize) =="
+    return
+  fi
+  notary_ready || {
+    echo "a Developer ID certificate was found, but not the notarization credentials: set APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH (or APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID), in the environment or in $(notary_settings_file); or build with --nonotarize" >&2
+    exit 1
+  }
+  notarizing=1
+  echo "== signing with $identity and notarizing (--notarize) =="
+}
+
+# Notarize the disk image itself (Tauri notarizes only the app inside it), then staple the ticket and check it.
+# Submit a file (a disk image, or a zip of a binary) to the notary service and wait for the verdict.
+notary_submit() {
+  local file="$1"
+  echo "== notarizing $file (this takes a few minutes) =="
+  if [ -n "${APPLE_API_KEY:-}" ]; then
+    xcrun notarytool submit "$file" --key-id "$APPLE_API_KEY" --key "$APPLE_API_KEY_PATH" --issuer "$APPLE_API_ISSUER" --wait ||
+      { echo "notarization of $file failed: see xcrun notarytool history" >&2; exit 1; }
+  else
+    xcrun notarytool submit "$file" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait ||
+      { echo "notarization of $file failed: see xcrun notarytool history" >&2; exit 1; }
+  fi
+}
+
+# Sign the command-line binary with the Developer ID (hardened runtime) and, with --notarize, notarize it. A bare binary
+# cannot be stapled, so Gatekeeper checks the notarization online the first time it runs; the zip is only for the
+# submission, and the binary itself is what goes into dist/. Does nothing when there is no signing identity.
+sign_cli_mac() {
+  local bin="$1" dir zip
+  [ -n "${APPLE_SIGNING_IDENTITY:-}" ] || return 0
+  echo "== signing $bin ($APPLE_SIGNING_IDENTITY) =="
+  codesign --force --timestamp --options runtime -s "$APPLE_SIGNING_IDENTITY" "$bin"
+  codesign --verify --strict "$bin"
+  if [ "$notarizing" = 1 ]; then
+    dir=$(mktemp -d) || exit 1
+    zip="$dir/$(basename "$bin").zip"
+    ditto -c -k "$bin" "$zip"
+    notary_submit "$zip"
+    rm -rf "$dir"
+  fi
+}
+
+notarise_disk_image() {
+  local dmg="$1"
+  notary_submit "$dmg"
+  xcrun stapler staple "$dmg"
+  xcrun stapler validate "$dmg"
+  spctl -a -vvv -t install "$dmg"
+}
+
 build_target() {
   host=$(uname -s)
   case "$target" in deb|rpm) package="$target"; target=linux ;; esac
@@ -221,19 +337,22 @@ build_target() {
   fi
   [ "$docker" = 0 ] || [ "$target" = linux ] || { echo "--docker only applies to --target linux and windows" >&2; exit 1; }
 
+  if [ "$target" = mac ] || [ "$target" = macos ]; then mac_signing_setup; fi
   mkdir -p "$dist"
   echo "== building the GUI installer ($target, $bundles) =="
   (cd "$root/gui/src-tauri" && cargo tauri build --bundles "$bundles" --features vendored ${triple_args[@]+"${triple_args[@]}"})
 
   # Tauri puts bundles under target/[<triple>/]release/bundle/<kind>/ (the GUI crate has its own target dir)
-  found=0
+  found=0 dmg_out=""
   while IFS= read -r f; do
     cp -R "$f" "$dist/"
     echo "  $dist/$(basename "$f")"
     found=1
+    case "$f" in *.dmg) dmg_out="$dist/$(basename "$f")" ;; esac
   done < <(find "$root/gui/src-tauri/target" -path '*/release/bundle/*' -type f \
     \( -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*-setup.exe' \) -newer "$root/gui/src-tauri/Cargo.toml" 2>/dev/null)
   [ "$found" = 1 ] || { echo "no installer found under gui/src-tauri/target" >&2; exit 1; }
+  if [ "$notarizing" = 1 ] && [ -n "$dmg_out" ]; then notarise_disk_image "$dmg_out"; fi
 
   if [ "$cli" = 1 ]; then
     echo "== building bobcat-cli =="
@@ -250,6 +369,7 @@ build_target() {
       bin=$(find "$root/target" -path '*/release/bobcat-cli*' -type f ! -name '*.d' -perm -u+x -newer "$root/Cargo.toml" | head -1)
     fi
     if [ -n "$bin" ]; then
+      if [ "$target" = mac ] || [ "$target" = macos ]; then sign_cli_mac "$bin"; fi
       # an arm64 Docker build is named apart from the x64 one (x64 keeps the plain name)
       suffix=""; [ "${BOBCAT_LINUX_ARCH:-}" != arm64 ] || suffix="-arm64"
       cp "$bin" "$dist/bobcat-cli-$version-$target$suffix"

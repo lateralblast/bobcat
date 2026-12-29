@@ -2,6 +2,17 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.1.7] - 2026-12-29
+### Added
+- macOS: the command-line binary (`bobcat-cli-<version>-mac`) is signed with the Developer ID Application certificate (hardened runtime) and notarized with the disk image, as `build.sh --target mac` does for the app (`--nonotarize` skips both). The notary submission is shared with the disk image's. A bare binary cannot be stapled, so Gatekeeper checks online the first time it runs.
+- The notarized build was run: the disk image and the CLI were accepted by the notary service.
+
+## [2.1.6] - 2026-12-29
+### Changed
+- macOS: libusb is built into the app and the command-line binary (`rusb` with the `vendored` feature, macOS only), instead of linking Homebrew's `/opt/homebrew/opt/libusb`. A signed app would likely be refused that library by the hardened runtime (not reproduced), and it needed Homebrew on the user's Mac. The signed app now links no library outside the system. Checked: the signed arm64 build verifies and starts; the USB adaptor itself was not connected during the check, so the picture still needs a test.
+### Added
+- macOS: `build.sh --target mac` signs the app with the Developer ID Application certificate in the keychain and notarizes the app and the disk image, then staples the ticket (`--notarize`, the default; `--nonotarize` signs only). The notary credentials come from the environment or from `~/.config/bobcat/notary.env` (`BOBCAT_NOTARY_ENV` names another file). Without a certificate the app is built unsigned, as before. The code is taken from the mau project's build script. Signing is tested; notarization has not been run yet.
+
 ## [2.1.5] - 2026-12-29
 ### Changed
 - Serial console: the app's Data, Parity and Stop boxes are one **Parameters** box (8N1 by default; type data bits, parity N/E/O and stop bits, e.g. 7E2). It takes the place of the Host box, which was still shown for Serial (a page ordering bug, fixed).

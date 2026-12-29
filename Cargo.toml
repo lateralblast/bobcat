@@ -1,6 +1,6 @@
 [package]
 name = "bobcat-cli"
-version = "2.1.5"
+version = "2.1.7"
 license = "CC-BY-NC-SA-4.0"
 edition = "2024"
 
@@ -23,6 +23,10 @@ vnc = "0.4"
 # the screen-to-text conversion is pixel work; unoptimised builds make it painfully slow
 opt-level = 2
 
+# macOS: libusb is built into the binary (no Homebrew libusb needed at run time, and nothing to bundle)
+[target.'cfg(target_os = "macos")'.dependencies]
+rusb = { version = "0.9", features = ["vendored"] }
+
 [target.'cfg(unix)'.dependencies]
-# the Analog VGA+KM USB adapter (--console usb); needs libusb-1.0 (Homebrew, or libusb-1.0-0-dev on Linux)
+# the Analog VGA+KM USB adapter (--console usb); needs libusb-1.0 (libusb-1.0-0-dev on Linux; on macOS it is built in, see above)
 rusb = "0.9"

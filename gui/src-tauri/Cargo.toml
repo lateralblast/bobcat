@@ -1,6 +1,6 @@
 [package]
 name = "bobcat"
-version = "2.1.5"
+version = "2.1.7"
 edition = "2021"
 license = "CC-BY-NC-SA-4.0"
 
@@ -60,6 +60,8 @@ security-framework = "3"
 core-foundation = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# libusb is built into the binary (no Homebrew libusb needed at run time, and nothing to bundle)
+rusb = { version = "0.9", features = ["vendored"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]

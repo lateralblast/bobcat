@@ -97,7 +97,9 @@ Status: [ ] open, [~] in progress, [x] done
 - [x] `build.sh --target deb` / `--package deb|rpm|appimage|all` (1.4.7; deb builds on Linux, install not tried)
 - [ ] Windows: console modes (`bobcat-cli --console vnc|sol|ssh`) are refused for now; port the raw terminal, `poll` and terminal size code (crossterm or the Windows console API) and ipmitool use; the GUI on Windows is untested
 - [~] build.sh: Windows installer and CLI built in a Windows 11 VM on Linux (1.9.5, `windows/vm.py`, from cheetoh; the build works and gives `bobcat_1.9.5_x64-setup.exe` and `bobcat-cli-1.9.5-windows.exe`; neither has been run on Windows; the VM's build watcher does not restart by itself, see CLAUDE.md)
-- [ ] build.sh: test `--target windows` (`--target linux` builds the distribution's package on Ubuntu, 1.5.2), `--arch universal`/`x64` on mac, code signing and notarization for macOS (needs an Apple developer ID), and the Windows embedded console
+- [ ] USB KVM on the statically built libusb (macOS, 2.1.6): test the picture, keys and Copy with the adaptor plugged in.
+- [x] (2026-12-29) build.sh: notarized Mac build run (`./build.sh --target mac --arch arm64`): the disk image and the CLI were both accepted by the notary service, and the disk image's ticket is stapled.
+- [ ] build.sh: test `--target windows` (`--target linux` builds the distribution's package on Ubuntu, 1.5.2), `--arch universal`/`x64` on mac, the Windows embedded console
 - [x] `build.sh --delete-release [<version>]` (1.4.9; untried against GitHub, `--dry-run` first)
 - [x] `build.sh --release`: tag, push and GitHub release with the installers (1.4.6; only `--dry-run` tried)
 

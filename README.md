@@ -2,7 +2,7 @@
 
 # Bobcat
 
-Version: 2.1.5
+Version: 2.1.7
 
 **B**MC **O**ut-of-band **B**rowser, **C**onsole **A**ccess **T**ool: a command line tool and a desktop app for
 reaching the consoles of remote machines: Dell iDRAC, HP iLO 4 and Intel AMT (vPro) management controllers, and also a
@@ -136,7 +136,7 @@ With TLS enabled on the device (web services 16993, redirection 16995) bobcat us
 | `--console sol` | The serial console over IPMI Serial over LAN via `ipmitool`. Leave with `~.`. |
 | `--console vnc` | The graphical VNC console **as text**, with keyboard input. |
 | `--console serial` | A console on a USB serial adaptor, **as text**, with keyboard input (Ctrl+\\ disconnects). `--serial-port DEVICE` (`/dev/cu.usbserial-…`; found by itself when one adaptor is plugged in), `--baud` (9600 by default; 19200 to 115200), `--data-bits` (5 to 8, 8 by default), `--parity none\|even\|odd` (none by default) and `--stop-bits` (1 or 2, 1 by default); no flow control. No `--ip` or login. Linux needs the user in the `dialout` group. Not on Windows. |
-| `--console usb` | The screen of an Analog VGA+KM to USB adaptor plugged into this computer, **as text**, with keyboard input (Ctrl+\\ disconnects). No `--ip` or login; quit the vendor's app first. Needs libusb (Homebrew, or `libusb-1.0-0-dev` on Linux). Not on Windows. |
+| `--console usb` | The screen of an Analog VGA+KM to USB adaptor plugged into this computer, **as text**, with keyboard input (Ctrl+\\ disconnects). No `--ip` or login; quit the vendor's app first. Needs libusb (`libusb-1.0-0-dev` on Linux; on macOS libusb is built into the program, so Homebrew is not needed). Not on Windows. |
 
 The server has to send its console to serial for `ssh` and `sol` (see `--enable sol`).
 
@@ -312,8 +312,16 @@ makes a draft release, `--dry-run` shows what it would do, `--yes` skips the que
 *The macOS installer (`bobcat_<version>_<arch>.dmg`): drag bobcat onto Applications.*
 
 Needs the Rust toolchain and `cargo install tauri-cli --version '^2'` (and `perl` for the bundled OpenSSL). Each target
-must be built on its own platform. The macOS app is not signed or notarized: on first launch right-click it and choose
-Open (or run `xattr -dr com.apple.quarantine /Applications/bobcat.app`). The first connection from the built app asks for Local Network access; allow it (System Settings >
+must be built on its own platform. The macOS app is signed with a Developer ID certificate and notarized when `build.sh` has the notary
+credentials (`--notarize`, the default; see below). Without them, `--nonotarize` or no certificate, it is not notarized:
+on first launch right-click it and choose Open (or run `xattr -dr com.apple.quarantine /Applications/bobcat.app`).
+
+Notarizing a Mac build needs an Apple Developer Program membership. The Developer ID Application certificate goes in the
+login keychain (the build signs with it when there is exactly one; `APPLE_SIGNING_IDENTITY` picks one). The notary
+credentials come from the environment, or from `~/.config/bobcat/notary.env` (or the file `BOBCAT_NOTARY_ENV` names): either
+`APPLE_API_KEY`, `APPLE_API_ISSUER` and `APPLE_API_KEY_PATH` (an App Store Connect key), or `APPLE_ID`, `APPLE_PASSWORD` (an
+app-specific password) and `APPLE_TEAM_ID`. The build notarizes the app, then the disk image, and staples the ticket to the
+disk image. The command-line binary is signed and notarized the same way, but it cannot be stapled, so Gatekeeper checks the notarization online the first time it runs. The first connection from the built app asks for Local Network access; allow it (System Settings >
 Privacy & Security > Local Network), otherwise connections fail with "No route to host". Only the macOS (arm64) build has been
 tried.
 
