@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "bobcat"
-version = "2.1.9"
+version = "2.2.6"
 dependencies = [
  "apple-native-keyring-store",
  "arboard",

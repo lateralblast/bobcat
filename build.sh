@@ -397,6 +397,7 @@ release_it() {
   [ "${#assets[@]}" -gt 0 ] || die "no installers for $version in $dist (build first: $0 --target <t>)"
 
   cd "$root"
+  "$root/tests/credentials.sh" "$root" || problem "the repository holds credentials (see above): remove them before a release"
   [ -z "$(git status --porcelain)" ] || problem "uncommitted changes: commit them first (this script never commits)"
   git fetch -q origin 2>/dev/null || true
   local upstream

@@ -2,6 +2,34 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.2.6] - 2026-12-29
+### Added
+- Credential check: `tests/credentials.sh` fails when a repository file holds a private key, an access token, or a password or secret with a literal value (tracked and untracked files that are not ignored). `cargo test` runs it (`tests/credentials.rs`, with a planted password that must be found and a placeholder that must not be), the GitHub workflow runs it first, and `build.sh --release` refuses to publish while it fails.
+
+## [2.2.5] - 2026-12-29
+### Security
+- The Windows build VM's default password is no longer in the repository. `windows/compose.yml` requires `BOBCAT_WINDOWS_PASSWORD` and `windows/vm.py` supplies it: the variable if it is set, else a random password made on first use and kept in the VM's storage folder (`~/.local/share/bobcat/windows/password`, readable only by you). A VM installed with the old password keeps it: change it inside Windows. The old value is still in the git history (commit 6536ffe).
+
+## [2.2.4] - 2026-12-29
+### Added
+- GitHub Actions workflow (`.github/workflows/build.yml`), started by hand: builds the Linux, macOS and Windows installers on GitHub's runners, and with **release** ticked publishes them with `./build.sh --release --yes` once all three succeed. The macOS build signs and notarizes when the secrets are set. Not run yet.
+
+## [2.2.3] - 2026-12-29
+### Changed
+- README rewritten to read more easily: the introduction names the serial and USB KVM support, the sections follow a set order (start, desktop app, command line, building, reference), and the options are grouped by what they do. The content is the same; the introduction's wording is unchanged apart from the new sentences.
+
+## [2.2.2] - 2026-12-29
+### Changed
+- README: the app pictures (VNC, HTML5 and Java views) are taken from the macOS app's new look; the drag-to-Applications picture was updated in 2.1.9.
+
+## [2.2.1] - 2026-12-29
+### Changed
+- USB KVM: the Pass field and the Remember checkbox are hidden (the adaptor takes no password).
+
+## [2.2.0] - 2026-12-29
+### Changed
+- macOS: the toolbar, status bar and dialogs use the Mac's look: the system font and control sizes, the system light or dark colours, and a separator under the toolbar. Only on macOS (`html.mac` in `gui/ui/index.html`); the dark console area and the other platforms are unchanged. Checked in light mode; dark mode not yet looked at.
+
 ## [2.1.9] - 2026-12-29
 ### Changed
 - README: the disk image screenshot (`docs/img/installer-dmg.png`) shows the current app icon; it had the old one.

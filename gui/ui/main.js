@@ -2,6 +2,8 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 // iOS: no JVM (Java) and no ipmitool (SOL); an iPad in desktop mode reports itself as a Mac with touch
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// macOS: the toolbar and status bar take the Mac's look (system font and colours, native control sizes; see html.mac in index.html)
+if (!IOS && /Mac/.test(navigator.platform)) document.documentElement.classList.add('mac');
 if (IOS) {
   document.documentElement.classList.add('ios');
   document.querySelectorAll('#proto option').forEach((o) => { if (['java', 'sol'].includes(o.value)) o.remove(); });
@@ -698,7 +700,7 @@ function setProto() {
   hide('.serial-only', proto !== 'serial');   // the serial device and speed
   hide('.no-serial', proto === 'serial');     // no host, password or keychain for a serial port
   if (proto === 'serial') listSerialPorts();
-  hide('.no-usb', proto === 'usb' || proto === 'serial'); // the adapter is on this computer: no host (and no host for a serial port)             // the adapter is on this computer: no host
+  hide('.no-usb', proto === 'usb' || proto === 'serial'); // the adapter is on this computer: no host, password or Remember
   hide('.no-html5', kind === 'html5');          // paste / copy / keyboard / text size are for the console views
   hide('.layout-sel', kind === 'java' || kind === 'text'); // the keyboard layout pasting follows
   document.querySelectorAll('#zoom .java-only').forEach((o) => { o.hidden = o.disabled = kind !== 'java' && (kind !== 'vnc' || proto === 'rdp'); }); // Stretch: the iLO Java console and the canvas protocols (not RDP, which resizes the desktop)

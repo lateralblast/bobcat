@@ -1,0 +1,175 @@
+# Builds the installers on GitHub's runners (linux, mac and windows), the same as `./build.sh` does on each machine.
+# Started by hand from the Actions tab (Run workflow) for the branch it names; the commit at its tip is built.
+#
+#   build     three jobs: linux (ubuntu: deb, rpm and AppImage, and bobcat-cli), mac (macOS: the .dmg and bobcat-cli
+#             for `arch`, signed and notarized when the secrets below are set) and windows (Git Bash: the NSIS
+#             installer and bobcat-cli.exe). Each job keeps its dist/ files as an artifact of the run.
+#   release   only when `release` is ticked and all three builds succeeded: tags the commit v<version>, pushes the
+#             tag and creates (or adds the files to) the GitHub release, with `./build.sh --release --yes`. The same
+#             checks as running it by hand apply: the branch must be pushed and the tree clean.
+#
+# Secrets (Settings > Secrets and variables > Actions); without them the mac build is unsigned:
+#   APPLE_CERTIFICATE            base64 of the Developer ID Application certificate (.p12)
+#   APPLE_CERTIFICATE_PASSWORD   the password of that .p12
+#   APPLE_API_KEY_P8             base64 of the App Store Connect API key (AuthKey_<id>.p8)
+# Variables (the same page, Variables tab; not secret):
+#   APPLE_SIGNING_IDENTITY       e.g. "Developer ID Application: Name (TEAMID)"
+#   APPLE_API_KEY                the key ID
+#   APPLE_API_ISSUER             the issuer ID
+# The release job uses the GITHUB_TOKEN of the run (contents: write), so no other token is needed.
+
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish: tag the commit v<version> and create or update the GitHub release (needs all three builds)"
+        type: boolean
+        default: false
+      arch:
+        description: "mac: arm64, x64 or universal (the default matches the releases so far)"
+        type: choice
+        options: [universal, arm64, x64]
+        default: universal
+      linux_packages:
+        description: "linux: packages to build, a comma list of deb, rpm, appimage (or all)"
+        type: string
+        default: "deb,rpm,appimage"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: linux installers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the repository holds no credentials
+        run: tests/credentials.sh
+      - name: Install the Tauri, libusb and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libusb-1.0-0-dev pkg-config rpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui/src-tauri
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version '^2' --locked
+      - name: Build
+        run: ./build.sh --target linux --package "${{ inputs.linux_packages }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bobcat-linux
+          path: dist/*
+          if-no-files-found: error
+
+  mac:
+    name: mac installers
+    runs-on: macos-latest
+    env:
+      ARCH: ${{ inputs.arch }}
+      # build.sh signs and notarizes (--notarize, the default) when these are set; without them the build is unsigned
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui/src-tauri
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version '^2' --locked
+      - name: Import the Developer ID certificate into a temporary keychain
+        if: env.APPLE_CERTIFICATE != '' && env.APPLE_CERTIFICATE_PASSWORD != ''
+        env:
+          SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/build.keychain-db"
+          keychain_password=$(uuidgen)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          [ -z "$SIGNING_IDENTITY" ] || echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY" >> "$GITHUB_ENV"
+      - name: Write the notarization key
+        if: env.APPLE_API_KEY_P8 != '' && vars.APPLE_API_KEY != ''
+        env:
+          KEY_ID: ${{ vars.APPLE_API_KEY }}
+          ISSUER: ${{ vars.APPLE_API_ISSUER }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey_${KEY_ID}.p8"
+          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode > "$key"
+          chmod 600 "$key"
+          {
+            echo "APPLE_API_KEY=$KEY_ID"
+            echo "APPLE_API_KEY_PATH=$key"
+            [ -z "$ISSUER" ] || echo "APPLE_API_ISSUER=$ISSUER"
+          } >> "$GITHUB_ENV"
+      - name: Build
+        run: ./build.sh --target mac --arch "$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bobcat-mac
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: windows installers
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis -y --no-progress
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui/src-tauri
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version '^2' --locked
+      - name: Build
+        run: ./build.sh --target windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bobcat-windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: release
+    if: inputs.release
+    needs: [linux, mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Collect the installers of the three builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bobcat-*
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        run: ./build.sh --release --yes

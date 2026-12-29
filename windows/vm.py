@@ -15,6 +15,7 @@
 
 import argparse
 import os
+import secrets
 import platform
 import re
 import shutil
@@ -38,8 +39,33 @@ def get_header(name):
     return match.group(1).strip() if match else ""
 
 
+def storage_dir():
+    # the VM's disk and its password file: outside the repository
+    return os.environ.get("BOBCAT_WINDOWS_STORAGE") or os.path.join(os.path.expanduser("~"), ".local", "share", "bobcat", "windows")
+
+
+def windows_password():
+    """The password of the VM's builder account. Never stored in the repository: BOBCAT_WINDOWS_PASSWORD if it is set,
+    else a random password kept in the storage folder (made on first use, readable only by you). A VM installed with
+    an earlier password keeps that password; change it inside Windows, or set BOBCAT_WINDOWS_PASSWORD to it."""
+    env = os.environ.get("BOBCAT_WINDOWS_PASSWORD")
+    if env:
+        return env
+    path = os.path.join(storage_dir(), "password")
+    if os.path.exists(path):
+        with open(path) as f:
+            return f.read().strip()
+    os.makedirs(storage_dir(), exist_ok=True)
+    password = secrets.token_urlsafe(18)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(password + "\n")
+    return password
+
+
 def compose(*args, check=True):
-    return subprocess.run(["docker", "compose", "-f", COMPOSE] + list(args), check=check)
+    env = dict(os.environ, BOBCAT_WINDOWS_PASSWORD=windows_password())
+    return subprocess.run(["docker", "compose", "-f", COMPOSE] + list(args), check=check, env=env)
 
 
 def running():

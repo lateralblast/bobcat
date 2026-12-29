@@ -52,6 +52,30 @@
   #term .xterm { height: 100%; }
   canvas.copying { cursor: text; }
   canvas { display: block; background: #000; outline: none; cursor: crosshair; }
+  /* macOS look (html.mac, set by main.js): the system font and colours, native control sizes and the light or dark appearance */
+  html.mac { --bar: #ececec; --field: #ffffff; --text: #1d1d1f; --secondary: #6e6e73; --line: rgba(0, 0, 0, .14); --press: #d4d4d8; --dialog: #f5f5f5; }
+  @media (prefers-color-scheme: dark) {
+    html.mac { --bar: #2c2c2e; --field: #1c1c1e; --text: #f5f5f7; --secondary: #98989d; --line: rgba(255, 255, 255, .14); --press: #48484a; --dialog: #2c2c2e; }
+  }
+  html.mac body { font: 13px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; background: var(--bar); color: var(--text); -webkit-font-smoothing: antialiased; }
+  html.mac #bar { background: var(--bar); padding: 10px 12px; gap: 8px; border-bottom: 1px solid var(--line); }
+  html.mac #bar .row { gap: 8px; }
+  html.mac #bar button, html.mac #bar select, html.mac #bar input { height: 22px; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; border-radius: 5px; }
+  html.mac #bar button { padding: 0 10px; background: var(--field); color: var(--text); border: 1px solid var(--line); box-shadow: 0 1px 0 rgba(0, 0, 0, .04); }
+  html.mac #bar button:active { background: var(--press); }
+  html.mac #bar select { background: var(--field); color: var(--text); border: 1px solid var(--line); padding: 0 6px; }
+  html.mac #bar select option { background: var(--field); color: var(--text); }
+  html.mac #bar input { background: var(--field); color: var(--text); border: 1px solid var(--line); padding: 0 6px; }
+  html.mac #bar label { color: var(--text); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+  html.mac #bar input[type=checkbox] { height: auto; margin: 0; }
+  html.mac #bar button:focus-visible, html.mac #bar select:focus-visible, html.mac #bar input:focus-visible { outline: 3px solid rgba(0, 122, 255, .45); outline-offset: 0; }
+  html.mac #statusbar { background: var(--bar); border-top: 1px solid var(--line); height: 24px; font-size: 11px; color: var(--secondary); padding: 0 12px; }
+  html.mac #version { opacity: 1; color: var(--secondary); }
+  html.mac #cert .box, html.mac #jre .box, html.mac #about .box { background: var(--dialog); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+  html.mac #about h2 { font-weight: 600; }
+  html.mac #cert pre, html.mac #jre pre { font: 12px ui-monospace, Menlo, monospace; }
+  html.mac #cert .warn { color: #d70015; }
+  html.mac #about .box button, html.mac #jre .box button, html.mac #cert .box button { height: 22px; border-radius: 5px; background: var(--field); color: var(--text); border: 1px solid var(--line); padding: 0 12px; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
 </style>
 </head>
 <body>
@@ -72,8 +96,8 @@
     </select>
     <label class="no-usb no-serial">Host <input id="ip" value="192.168.8.98" size="16" placeholder="iDRAC IP"></label><label class="serial-only">Parameters <input id="serialparams" value="8N1" size="5" placeholder="8N1" title="Data bits, parity (N, E or O) and stop bits: 8N1 is 8 data bits, no parity, 1 stop bit (7E2, 5O1 and so on). No flow control."></label><label class="serial-only">Device <input id="serialdev" list="serialports" size="22" placeholder="/dev/cu.usbserial-…" title="The USB serial adaptor (found automatically when one is plugged in)"></label><datalist id="serialports"></datalist><label class="serial-only">Speed <select id="serialbaud" title="Speed in bits per second"><option value="9600" selected>9600</option><option value="19200">19200</option><option value="38400">38400</option><option value="57600">57600</option><option value="115200">115200</option></select></label><span class="vnc-net">:<input id="port" value="5901" size="5" aria-label="Port" title="Port"></span>
     <label class="login-only">User <input id="user" value="" size="10" placeholder="iDRAC / AMT user"></label>
-    <label class="no-serial">Pass <input id="pass" type="password" size="10" placeholder="VNC password"></label>
-    <label class="no-serial" title="Keep the password in the OS keychain (saved once the login works)"><input id="remember" type="checkbox"> Remember</label>
+    <label class="no-serial no-usb">Pass <input id="pass" type="password" size="10" placeholder="VNC password"></label>
+    <label class="no-serial no-usb" title="Keep the password in the OS keychain (saved once the login works)"><input id="remember" type="checkbox"> Remember</label>
     <label class="vnc-net vnc-tls" title="Use when the iDRAC VNC SSL encryption is enabled"><input id="tls" type="checkbox" checked> TLS</label>
     <button id="go">Connect</button>
     <button id="stop">Disconnect</button>

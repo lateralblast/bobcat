@@ -11,7 +11,7 @@ services:
       CPU_CORES: "8"
       DISK_SIZE: "100G"
       USERNAME: "builder"
-      PASSWORD: "${BOBCAT_WINDOWS_PASSWORD:-bobcat-build}"
+      PASSWORD: "${BOBCAT_WINDOWS_PASSWORD:?run windows/vm.py, which sets it}"   # never a default in this file (see vm.py)
     devices:
       - /dev/kvm
       - /dev/net/tun
