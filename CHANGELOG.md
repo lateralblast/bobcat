@@ -2,6 +2,10 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.2.7] - 2026-12-30
+### Added
+- `build.sh --ci`: starts the GitHub workflow for the current branch (`--target mac|linux|deb|rpm|windows` for one platform, none for all three), waits for it and downloads its files into `dist/`. With `--release` (and no target) the workflow publishes the release. `--dry-run` shows the `gh` command only. The workflow takes a `platforms` input for this.
+
 ## [2.2.6] - 2026-12-29
 ### Added
 - Credential check: `tests/credentials.sh` fails when a repository file holds a private key, an access token, or a password or secret with a literal value (tracked and untracked files that are not ignored). `cargo test` runs it (`tests/credentials.rs`, with a planted password that must be found and a placeholder that must not be), the GitHub workflow runs it first, and `build.sh --release` refuses to publish while it fails.

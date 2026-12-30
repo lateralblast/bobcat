@@ -31,19 +31,24 @@
 # what is already in dist/. --draft creates a draft release, --yes skips the question,
 # --dry-run prints what it would do and changes nothing.
 #
+# --ci builds on GitHub instead of this machine: it starts the workflow .github/workflows/build.yml for the branch
+# (the pushed commit at its tip), waits for it, and puts the files it built in dist/. --target picks the platform
+# (mac, linux, deb, rpm or windows; no --target builds all three). With --release and no --target it publishes too:
+# the workflow's release job, which needs all three platforms. --dry-run prints the gh command and starts nothing.
+#
 # --delete-release deletes the GitHub release v<version> (default: the current version) with its uploaded
 # files, and the tag v<version> on GitHub and locally unless --keep-tag is given. It asks first (--yes skips
 # the question). It never touches commits or dist/.
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --target mac|linux|deb|rpm|windows [--arch arm64|x64|universal] [--notarize|--nonotarize] [--package deb|rpm|appimage|all] [--docker] [--no-cli]"
+  echo "usage: $0 --target mac|linux|deb|rpm|windows [--arch arm64|x64|universal] [--notarize|--nonotarize] [--package deb|rpm|appimage|all] [--docker] [--no-cli] [--ci [--release]]"
   echo "       $0 [--target <t>] --release [--draft] [--yes] [--dry-run]"
   echo "       $0 --delete-release [<version>] [--keep-tag] [--yes] [--dry-run]"
   exit "${1:-1}"
 }
 
-target="" arch="" package="" docker=0 cli=1 delete=0 del_version="" keep_tag=0 release=0 draft=0 yes=0 dry=0
+target="" arch="" package="" docker=0 cli=1 ci=0 delete=0 del_version="" keep_tag=0 release=0 draft=0 yes=0 dry=0
 notarize=1 notarize_set=0 notarizing=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,6 +57,7 @@ while [ $# -gt 0 ]; do
     --package|--format) package="${2:-}"; shift 2 ;;
     --docker) docker=1; shift ;;
     --no-cli) cli=0; shift ;;
+    --ci) ci=1; shift ;;
     --notarize) notarize=1; notarize_set=1; shift ;;
     --nonotarize) notarize=0; notarize_set=1; shift ;;
     --release) release=1; shift ;;
@@ -478,6 +484,76 @@ delete_release() {
   echo "delete done: $tag"
 }
 
+# --ci: GitHub builds the platforms (see the workflow file). Starts it for this branch, waits, and downloads the files.
+ci_run() {
+  die() { echo "$*" >&2; exit 1; }
+  command -v gh >/dev/null || die "gh (the GitHub CLI) is not installed"
+  gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login)"
+  cd "$root"
+
+  local platforms pkg="" branch upstream start run_id rc=0 name
+  case "$target" in
+    "") platforms="linux,mac,windows" ;;
+    mac|macos) platforms=mac ;;
+    linux) platforms=linux; pkg="$package" ;;
+    deb|rpm) platforms=linux; pkg="$target" ;;
+    windows|win) platforms=windows ;;
+    *) die "--ci: unknown target: $target" ;;
+  esac
+  [ "$platforms" = "linux,mac,windows" ] || [ "$release" = 0 ] || \
+    die "--release with --ci publishes only with all three platforms: run $0 --ci --release (no --target)"
+  [ -n "$pkg" ] || pkg="$package"
+
+  # GitHub builds the pushed commit: a problem stops a real run; a dry run only reports it
+  problem() { if [ "$dry" = 1 ]; then echo "  [dry-run] would stop: $*"; else die "$*"; fi; }
+  branch=$(git rev-parse --abbrev-ref HEAD)
+  upstream=$(git rev-parse --abbrev-ref '@{u}' 2>/dev/null) || upstream=""
+  if [ -z "$upstream" ]; then
+    problem "this branch has no upstream: push it first (GitHub builds the pushed commit)"
+  else
+    [ -z "$(git status --porcelain)" ] || problem "uncommitted changes: commit and push first (GitHub builds the pushed commit; this script never commits)"
+    git fetch -q origin 2>/dev/null || true
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse '@{u}')" ] || problem "HEAD is not the same as $upstream: push (or pull) first"
+  fi
+
+  local args=(-f "platforms=$platforms" -f "release=$([ "$release" = 1 ] && echo true || echo false)")
+  [ -z "$arch" ] || args+=(-f "arch=$arch")
+  [ -z "$pkg" ] || args+=(-f "linux_packages=$pkg")
+  echo "== GitHub build: $platforms on $branch (commit $(git rev-parse --short HEAD))$([ "$release" = 1 ] && echo ', then publish') =="
+  if [ "$dry" = 1 ]; then echo "  [dry-run] gh workflow run build.yml --ref $branch ${args[*]}"; exit 0; fi
+
+  start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  gh workflow run build.yml --ref "$branch" "${args[@]}"
+  # the run it started: the newest workflow_dispatch run of this workflow created since the request
+  for _ in $(seq 1 30); do
+    run_id=$(gh run list --workflow build.yml --branch "$branch" --event workflow_dispatch --limit 10 --json databaseId,createdAt \
+      -q "[.[] | select(.createdAt >= \"$start\")] | sort_by(.createdAt) | .[0].databaseId // empty" 2>/dev/null || true)
+    [ -z "$run_id" ] || break
+    sleep 2
+  done
+  [ -n "$run_id" ] || die "the run did not appear: see gh run list --workflow build.yml"
+  echo "  run $run_id: $(gh run view "$run_id" --json url -q .url)"
+  gh run watch "$run_id" --exit-status || rc=$?
+
+  mkdir -p "$dist"
+  for name in ${platforms//,/ }; do
+    if gh run download "$run_id" --name "bobcat-$name" --dir "$dist" 2>/dev/null; then
+      echo "  bobcat-$name: files in $dist"
+    else
+      echo "  no files from the $name build (it did not finish)" >&2
+    fi
+  done
+  if [ "$rc" != 0 ]; then
+    echo "the GitHub build failed: gh run view $run_id --log-failed" >&2
+    exit "$rc"
+  fi
+  if [ "$release" = 1 ]; then
+    echo "release done: $(gh release view "v$version" --json url -q .url 2>/dev/null || echo "v$version")"
+  fi
+  echo "done: $dist"
+}
+
 if [ "$delete" = 1 ]; then delete_release; exit 0; fi
+if [ "$ci" = 1 ]; then ci_run; exit 0; fi
 if [ -n "$target" ]; then build_target; fi
 if [ "$release" = 1 ]; then release_it; fi

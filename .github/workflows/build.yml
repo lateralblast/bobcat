@@ -23,6 +23,10 @@ name: Build
 on:
   workflow_dispatch:
     inputs:
+      platforms:
+        description: "Which builds to run: a comma list of linux, mac and windows"
+        type: string
+        default: "linux,mac,windows"
       release:
         description: "Publish: tag the commit v<version> and create or update the GitHub release (needs all three builds)"
         type: boolean
@@ -46,6 +50,7 @@ env:
 jobs:
   linux:
     name: linux installers
+    if: contains(inputs.platforms, 'linux')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +77,7 @@ jobs:
 
   mac:
     name: mac installers
+    if: contains(inputs.platforms, 'mac')
     runs-on: macos-latest
     env:
       ARCH: ${{ inputs.arch }}
@@ -129,6 +135,7 @@ jobs:
 
   windows:
     name: windows installers
+    if: contains(inputs.platforms, 'windows')
     runs-on: windows-latest
     defaults:
       run:
@@ -154,7 +161,8 @@ jobs:
 
   release:
     name: release
-    if: inputs.release
+    # only with all three builds: a release without one platform would be incomplete
+    if: inputs.release && contains(inputs.platforms, 'linux') && contains(inputs.platforms, 'mac') && contains(inputs.platforms, 'windows')
     needs: [linux, mac, windows]
     runs-on: ubuntu-latest
     permissions:

@@ -2,7 +2,7 @@
 
 # bobcat
 
-Version: 2.2.6
+Version: 2.2.7
 
 **B**MC **O**ut-of-band **B**rowser, **C**onsole **A**ccess **T**ool: a command line tool and a desktop app for
 reaching the consoles of remote machines. They open graphical and text consoles on Dell iDRAC, HP iLO 4 and Intel AMT
@@ -386,6 +386,23 @@ Run it on each platform's machine to add that platform's files to the same relea
 first. `--draft` makes a draft release, `--dry-run` shows what it would do, and `--yes` skips the question.
 `./build.sh --delete-release [<version>]` deletes that release (default: the current version) and its tag after asking.
 `--keep-tag` keeps the tag, `--yes` skips the question, and `--dry-run` only prints.
+
+### Building on GitHub (`--ci`)
+
+`--ci` builds on GitHub's runners instead of this machine. It starts `.github/workflows/build.yml` for the current branch,
+waits for it, and downloads the files it built into `dist/`. The branch must be pushed and clean (GitHub builds the pushed
+commit).
+
+```
+./build.sh --target windows --ci                # the Windows installer and bobcat-cli.exe
+./build.sh --target mac --ci --arch arm64       # the macOS files (signed and notarized when the secrets are set)
+./build.sh --target deb --ci                    # the Linux package
+./build.sh --ci                                 # all three platforms
+./build.sh --ci --release                       # all three, then publish the release (only with all three)
+./build.sh --target windows --ci --dry-run      # prints the gh command and starts nothing
+```
+
+It needs `gh`, logged in, and the workflow on GitHub with its `platforms` input (commit and push the workflow first).
 
 ### Checks
 
