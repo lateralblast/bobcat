@@ -2,6 +2,10 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.3.0] - 2026-12-30
+### Added
+- `./bobcat --version` prints `bobcat <version>` (read from the root `Cargo.toml`) and exits, without building.
+
 ## [2.2.9] - 2026-12-30
 ### Fixed
 - The GitHub Windows build failed while building the vendored OpenSSL: Git Bash's `perl` lacks modules the OpenSSL configure step loads. The workflow now installs Strawberry Perl and sets `PATH` to it in each bash step (`$GITHUB_PATH` did not put it first in Git Bash).

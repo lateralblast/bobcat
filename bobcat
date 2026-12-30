@@ -12,6 +12,7 @@
 #                   (default: $BOBCAT_IOS_DEVICE, else a booted iPad, else any booted one, else the first iPad)
 #   --simulators    list the iOS Simulators and exit
 #   --features F    extra Cargo features (the iOS build always adds "vendored")
+#   --version       the version of Bobcat (from Cargo.toml) and exit
 #   -h, --help      this text
 # Everything else is passed to the program. Use `--` to pass something that clashes with the options above.
 # BOBCAT_* environment variables reach the iOS app too (e.g. BOBCAT_DEBUG=1 BOBCAT_PROTOCOL=rdp ./bobcat --ios).
@@ -22,6 +23,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUI="$ROOT/gui/src-tauri"
 BUNDLE_ID="au.com.lateralblast.bobcat"
+
+# version: the version in the root Cargo.toml (every program carries the same version)
+version() { awk -F'"' '/^version = /{print $2; exit}' "$ROOT/Cargo.toml"; }
 
 usage() { awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit "${1:-0}"; }
 die() { echo "bobcat: $*" >&2; exit 1; }
@@ -77,6 +81,7 @@ while [ $# -gt 0 ]; do
     --simulators) listsims=1 ;;
     --device) [ $# -ge 2 ] || die "--device needs a value"; device="$2"; shift ;;
     --features) [ $# -ge 2 ] || die "--features needs a value"; features="$2"; shift ;;
+    --version) echo "bobcat $(version)"; exit 0 ;;
     -h|--help) usage 0 ;;
     --) shift; args+=("$@"); break ;;
     *) args+=("$1") ;;
