@@ -142,9 +142,19 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Install NSIS
+      - name: Install NSIS and Strawberry Perl
         shell: pwsh
-        run: choco install nsis -y --no-progress
+        # the vendored OpenSSL build needs a full Perl: Git Bash's perl lacks modules it loads (Locale::Maketext::Simple)
+        run: choco install nsis strawberryperl -y --no-progress
+      - name: Put Strawberry Perl first on PATH
+        shell: bash
+        run: |
+          echo "C:/Strawberry/perl/bin" >> "$GITHUB_PATH"
+          echo "C:/Strawberry/c/bin" >> "$GITHUB_PATH"
+      - name: Check perl
+        run: |
+          which perl
+          perl -MLocale::Maketext::Simple -e 'print "perl modules ok\n"'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

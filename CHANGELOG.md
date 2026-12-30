@@ -2,6 +2,10 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
+## [2.2.8] - 2026-12-30
+### Fixed
+- The GitHub Windows build failed while building the vendored OpenSSL: Git Bash's `perl` lacks modules the OpenSSL configure step loads. The workflow now installs Strawberry Perl and puts it first on `PATH`.
+
 ## [2.2.7] - 2026-12-30
 ### Added
 - `build.sh --ci`: starts the GitHub workflow for the current branch (`--target mac|linux|deb|rpm|windows` for one platform, none for all three), waits for it and downloads its files into `dist/`. With `--release` (and no target) the workflow publishes the release. `--dry-run` shows the `gh` command only. The workflow takes a `platforms` input for this.
