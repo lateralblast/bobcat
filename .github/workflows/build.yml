@@ -146,13 +146,10 @@ jobs:
         shell: pwsh
         # the vendored OpenSSL build needs a full Perl: Git Bash's perl lacks modules it loads (Locale::Maketext::Simple)
         run: choco install nsis strawberryperl -y --no-progress
-      - name: Put Strawberry Perl first on PATH
-        shell: bash
-        run: |
-          echo "C:/Strawberry/perl/bin" >> "$GITHUB_PATH"
-          echo "C:/Strawberry/c/bin" >> "$GITHUB_PATH"
       - name: Check perl
         run: |
+          # $GITHUB_PATH does not put Strawberry first in Git Bash, so each bash step sets PATH itself
+          export PATH="/c/Strawberry/perl/bin:$PATH"
           which perl
           perl -MLocale::Maketext::Simple -e 'print "perl modules ok\n"'
       - uses: dtolnay/rust-toolchain@stable
@@ -162,7 +159,9 @@ jobs:
       - name: Install tauri-cli
         run: cargo install tauri-cli --version '^2' --locked
       - name: Build
-        run: ./build.sh --target windows
+        run: |
+          export PATH="/c/Strawberry/perl/bin:$PATH"
+          ./build.sh --target windows
       - uses: actions/upload-artifact@v4
         with:
           name: bobcat-windows

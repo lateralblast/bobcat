@@ -2,7 +2,7 @@
 
 # bobcat
 
-Version: 2.2.8
+Version: 2.2.9
 
 **B**MC **O**ut-of-band **B**rowser, **C**onsole **A**ccess **T**ool: a command line tool and a desktop app for
 reaching the consoles of remote machines. They open graphical and text consoles on Dell iDRAC, HP iLO 4 and Intel AMT

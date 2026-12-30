@@ -2,9 +2,9 @@
 
 All notable changes are tracked here. Versioning: no digit exceeds 9 (0.0.9 -> 0.1.0).
 
-## [2.2.8] - 2026-12-30
+## [2.2.9] - 2026-12-30
 ### Fixed
-- The GitHub Windows build failed while building the vendored OpenSSL: Git Bash's `perl` lacks modules the OpenSSL configure step loads. The workflow now installs Strawberry Perl and puts it first on `PATH`.
+- The GitHub Windows build failed while building the vendored OpenSSL: Git Bash's `perl` lacks modules the OpenSSL configure step loads. The workflow now installs Strawberry Perl and sets `PATH` to it in each bash step (`$GITHUB_PATH` did not put it first in Git Bash).
 
 ## [2.2.7] - 2026-12-30
 ### Added
